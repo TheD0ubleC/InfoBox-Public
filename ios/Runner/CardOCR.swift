@@ -62,7 +62,7 @@ enum CardOCR {
     var rows: [[(CGRect, String)]] = []
     for box in ordered {
       if let index = rows.indices.last, let first = rows[index].first,
-        sameRow(first, box) {
+        let adjacent = rows[index].last, sameRow(first: first, adjacent: adjacent, next: box) {
         rows[index].append(box)
       } else {
         rows.append([box])
@@ -90,17 +90,17 @@ enum CardOCR {
     }
   }
 
-  private static func sameRow(_ first: (CGRect, String), _ next: (CGRect, String)) -> Bool {
-    let a = first.0, b = next.0
+  private static func sameRow(first: (CGRect, String), adjacent: (CGRect, String),
+    next: (CGRect, String)) -> Bool {
+    let a = adjacent.0, b = next.0
+    if abs(first.0.midY - b.midY) <= min(first.0.height, b.height) * 0.5 { return true }
+    // Compare adjacent numeric groups so a slant can accumulate across a long PAN.
     let height = min(a.height, b.height)
-    let changeY = abs(a.midY - b.midY)
-    if changeY <= height * 0.5 { return true }
-    // A small angle can separate the bounding boxes of groups on the same PAN.
     let gap = max(a.minX - b.maxX, b.minX - a.maxX)
-    return changeY <= height * 0.95 &&
+    return abs(a.midY - b.midY) <= height * 0.95 &&
       gap >= -height * 0.4 && gap <= height * 2 &&
       max(a.height, b.height) < height * 1.6 &&
-      numberGroups(first.1) != nil && numberGroups(next.1) != nil
+      numberGroups(adjacent.1) != nil && numberGroups(next.1) != nil
   }
 
   private static func numberGroups(_ text: String) -> [Substring]? {
