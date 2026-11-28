@@ -20,7 +20,7 @@ private struct Sample: Encodable {
 }
 
 private enum Style {
-  case printed, back, embossed, glare, rotated, spaced, invalid, masked
+  case printed, back, embossed, glare, rotated, spaced, invalid, masked, decoratedFront, decoratedBack
 }
 
 private enum FixtureError: Error { case renderFailed, encodingFailed, loadingFailed }
@@ -39,11 +39,14 @@ struct CardOCRFixtures {
       ("spaced-19-digit-front", .spaced, 19, 6),
       ("invalid-checksum", .invalid, 16, 7),
       ("masked-back", .masked, 16, 8),
+      ("decorated-front-with-holder-and-phone", .decoratedFront, 16, 2),
+      ("decorated-back-with-unlabelled-holder", .decoratedBack, 16, 4),
     ]
     let results = try cases.map { name, style, length, seed in
       let number = testNumber(length: length, seed: seed, valid: style != .invalid)
       let expiry = style == .masked ? nil : "09/32"
-      let holder = style == .printed ? "ALEX EXAMPLE" : nil
+      let hasHolder = style == .printed || style == .decoratedFront || style == .decoratedBack
+      let holder = hasHolder ? "ALEX EXAMPLE" : nil
       let card = try render(style: style, number: number, expiry: expiry, holder: holder)
       let sideways = style == .rotated
       let image = sideways ? try quarterTurn(card) : card
@@ -112,7 +115,8 @@ struct CardOCRFixtures {
     let card = CGRect(x: 0, y: 0, width: 1000, height: 630)
     canvas.addPath(CGPath(roundedRect: card, cornerWidth: 38, cornerHeight: 38, transform: nil))
     canvas.clip()
-    let back = style == .back || style == .masked
+    let back = style == .back || style == .masked || style == .decoratedBack
+    let decorated = style == .decoratedFront || style == .decoratedBack
     let darkInk = color(0.09, 0.10, 0.12)
     let ink = back ? darkInk : color(0.98, 0.97, 0.92)
     canvas.setFillColor(back ? color(0.87, 0.88, 0.85) : color(0.10, 0.18, 0.30))
@@ -147,14 +151,23 @@ struct CardOCRFixtures {
     }
     text(pan, at: CGPoint(x: 68, y: baseline), size: 52, ink: ink, in: canvas)
     if let expiry = expiry {
-      let sameRow = style == .back
+      let sameRow = back
       text(sameRow ? expiry : "EXP " + expiry,
         at: CGPoint(x: sameRow ? 756 : 68, y: sameRow ? baseline : 203),
         size: sameRow ? 40 : 36, ink: ink, in: canvas)
     }
     if let holder = holder {
-      text("CARDHOLDER", at: CGPoint(x: 68, y: 114), size: 24, ink: ink, in: canvas)
-      text(holder, at: CGPoint(x: 68, y: 67), size: 38, ink: ink, in: canvas)
+      if decorated {
+        if !back {
+          text("WORLD DEBIT", at: CGPoint(x: 68, y: 146), size: 28, ink: ink, in: canvas)
+        }
+        text(holder, at: CGPoint(x: 68, y: 90), size: 38, ink: ink, in: canvas)
+        let phone = testNumber(length: 13, seed: 9, valid: true)
+        text("CUSTOMER SERVICE " + phone, at: CGPoint(x: 68, y: 35), size: 27, ink: ink, in: canvas)
+      } else {
+        text("CARDHOLDER", at: CGPoint(x: 68, y: 114), size: 24, ink: ink, in: canvas)
+        text(holder, at: CGPoint(x: 68, y: 67), size: 38, ink: ink, in: canvas)
+      }
     }
     guard let image = canvas.makeImage() else { throw FixtureError.renderFailed }
     return image

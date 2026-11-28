@@ -170,7 +170,7 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(
-        t.getBottomLeft(find.text('Visa')).dy,
+        t.getBottomLeft(find.text('旅行银行').first).dy,
         lessThan(t.getTopLeft(find.byType(CardFace).first).dy),
       );
       expect(find.text('旅行银行卡'), findsNothing);

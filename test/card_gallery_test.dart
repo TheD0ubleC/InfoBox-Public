@@ -30,7 +30,7 @@ void main() {
   });
 
   testWidgets(
-    'network groups, stack styles, packs and start page work together',
+    'issuer, network and type groups work with animated stacks and packs',
     (t) async {
       t.view.physicalSize = const Size(430, 932);
       t.view.devicePixelRatio = 1;
@@ -39,14 +39,16 @@ void main() {
       final c = testController();
       await c.unlock();
       final [a, b, d] = [
-        for (final (name, network, color) in [
-          ('蓝色示例卡', 'visa', 0xff283e67),
-          ('绿色示例卡', 'Visa', 0xff265950),
-          ('浅色示例卡', 'Mastercard', 0xffe9e2d2),
+        for (final (name, bank, network, type, color) in [
+          ('蓝色示例卡', '示例机构', 'visa', '信用卡', 0xff283e67),
+          ('绿色示例卡', ' 示例机构 ', 'Visa', '借记卡', 0xff265950),
+          ('浅色示例卡', '另一家机构', 'Mastercard', '信用卡', 0xffe9e2d2),
         ])
           VaultEntry.create(EntryKind.card, {
             'name': name,
+            'bank': bank,
             'network': network,
+            'cardType': type,
             'cardDesign': CardDesign(
               background: color,
               lightText: color != 0xffe9e2d2,
@@ -105,12 +107,43 @@ void main() {
         });
       }
 
-      expect(find.text('Visa'), findsOneWidget);
+      expect(c.vault!.display.cardGrouping, CardGrouping.issuer);
+      expect(find.text('示例机构'), findsWidgets);
       expect(find.text(a.title), findsNothing);
       expect(card(a), findsOneWidget);
       await settings();
       await choose('card_stack_setting', '钱包');
+      await choose('card_stack_opening_setting', '原地展开');
       await choose('default_page_setting', '银行卡');
+      await pop();
+      final issuerStack = stack('issuer:示例机构');
+      expect(issuerStack, findsOneWidget);
+      expect(card(a), findsNothing);
+      await t.tap(issuerStack);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 140));
+      final itemTransition = find
+          .ancestor(of: card(a), matching: find.byType(SizeTransition))
+          .first;
+      final midHeight = t.getSize(itemTransition).height;
+      expect(midHeight, greaterThan(0));
+      await t.pumpAndSettle();
+      expect(find.byType(CardGroupPage), findsNothing);
+      expect(card(a), findsOneWidget);
+      expect(card(b), findsOneWidget);
+      expect(t.getSize(itemTransition).height, greaterThan(midHeight));
+      await picture('issuer-inline');
+      await t.tap(issuerStack);
+      await t.pumpAndSettle();
+      expect(card(a), findsNothing);
+      await settings();
+      await choose('card_grouping_setting', '按卡类型');
+      await choose('card_stack_opening_setting', '进入新页面');
+      await pop();
+      expect(stack('cardType:信用卡'), findsOneWidget);
+      expect(find.text('借记卡'), findsOneWidget);
+      await settings();
+      await choose('card_grouping_setting', '按卡组织');
       await pop();
       expect(stack('network:visa'), findsOneWidget);
       expect(card(a), findsNothing);

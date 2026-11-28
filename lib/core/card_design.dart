@@ -47,13 +47,15 @@ String maskedCardNumber(String input) {
   if (digits.isEmpty) return '•••• •••• •••• ••••';
   final hidden = digits.length < 8 ? digits.length : 8;
   final start = (digits.length - hidden) ~/ 2;
-  final text =
-      '${digits.substring(0, start)}${'•' * hidden}${digits.substring(start + hidden)}';
-  return [
-    for (var i = 0; i < text.length; i += 4)
-      text.substring(i, (i + 4).clamp(0, text.length)),
-  ].join(' ');
+  return groupCardDigits(
+    '${digits.substring(0, start)}${'•' * hidden}${digits.substring(start + hidden)}',
+  );
 }
+
+String groupCardDigits(String text) => [
+  for (var i = 0; i < text.length; i += 4)
+    text.substring(i, (i + 4).clamp(0, text.length)),
+].join(' ');
 
 class CardElement {
   const CardElement(

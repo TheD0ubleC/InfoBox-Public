@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 
 import '../../app/controller.dart';
+import '../../app/motion.dart';
 import '../../app/route.dart';
 import '../../app/ui.dart';
 import '../../core/card_network.dart';
@@ -12,8 +13,27 @@ import '../entries/detail.dart';
 import 'card_face.dart';
 
 String cardNetworkTitle(VaultEntry card) {
-  final network = card.value('network').trim();
-  return cardNetwork(network)?.label ?? (network.isEmpty ? '未设置卡组织' : network);
+  final name = _fieldTitle(card, 'network');
+  return cardNetwork(name)?.label ?? (name.isEmpty ? '未设置卡组织' : name);
+}
+
+String _fieldTitle(VaultEntry card, String field) =>
+    card.value(field).trim().replaceAll(RegExp(r'\s+'), ' ');
+
+String _groupTitle(CardGrouping grouping, VaultEntry card) {
+  if (grouping == CardGrouping.network) return cardNetworkTitle(card);
+  final issuer = grouping == CardGrouping.issuer;
+  final value = _fieldTitle(card, issuer ? 'bank' : 'cardType');
+  return value.isNotEmpty
+      ? value
+      : issuer
+      ? '未设置发卡机构'
+      : '未设置卡类型';
+}
+
+String? _cardHeading(CardGrouping grouping, VaultEntry card) {
+  final bank = card.value('bank').trim();
+  return bank.isEmpty || grouping == CardGrouping.issuer ? null : bank;
 }
 
 class _CardSection {
@@ -25,20 +45,30 @@ class _CardSection {
 
 List<_CardSection> _sections(Vault vault, List<VaultEntry> cards) {
   if (cards.isEmpty) return [];
-  switch (vault.display.cardGrouping) {
+  final grouping = vault.display.cardGrouping;
+  switch (grouping) {
     case CardGrouping.none:
       return [_CardSection('all', null, cards)];
+    case CardGrouping.issuer:
     case CardGrouping.network:
+    case CardGrouping.cardType:
       final groups = <String, List<VaultEntry>>{};
       for (final card in cards) {
-        final title = cardNetworkTitle(card);
-        groups.putIfAbsent(title.toLowerCase(), () => []).add(card);
+        final title = _groupTitle(grouping, card);
+        final specified = switch (grouping) {
+          CardGrouping.issuer => card.value('bank').trim().isNotEmpty,
+          CardGrouping.network => card.value('network').trim().isNotEmpty,
+          _ => card.value('cardType').trim().isNotEmpty,
+        };
+        groups
+            .putIfAbsent(specified ? title.toLowerCase() : '', () => [])
+            .add(card);
       }
       return [
         for (final group in groups.entries)
           _CardSection(
-            'network:${group.key}',
-            cardNetworkTitle(group.value.first),
+            '${grouping.name}:${group.key}',
+            _groupTitle(grouping, group.value.first),
             group.value,
           ),
       ];
@@ -80,16 +110,30 @@ List<Widget> cardGallerySlivers(
   VaultController controller,
   List<VaultEntry> cards, {
   required bool searching,
+  required String? expandedGroup,
+  required ValueChanged<String> toggleGroup,
 }) {
   if (cards.isEmpty) return [];
   final vault = controller.vault!;
-  final networkGroups = vault.display.cardGrouping == CardGrouping.network;
   final layout = vault.display.cardStack;
   final slivers = <Widget>[];
   for (final section in _sections(vault, cards)) {
     final stacked =
         !searching && layout != CardStackStyle.none && section.cards.length > 1;
     if (stacked) {
+      if (vault.display.stackOpening == CardStackOpening.inline) {
+        slivers.add(
+          _InlineCardStack(
+            key: ValueKey('inline_stack_${section.id}'),
+            controller: controller,
+            vault: vault,
+            section: section,
+            open: section.id == expandedGroup,
+            onToggle: () => toggleGroup(section.id),
+          ),
+        );
+        continue;
+      }
       final name = section.title ?? '银行卡';
       slivers.add(
         SliverToBoxAdapter(
@@ -132,7 +176,7 @@ List<Widget> cardGallerySlivers(
           return _GalleryCard(
             card: card,
             vault: vault,
-            showNetwork: !networkGroups,
+            title: _cardHeading(vault.display.cardGrouping, card),
             onTap: () => _openCard(context, controller, card),
           );
         },
@@ -143,9 +187,10 @@ List<Widget> cardGallerySlivers(
 }
 
 class _GalleryHeading extends StatelessWidget {
-  const _GalleryHeading(this.title, {this.count});
+  const _GalleryHeading(this.title, {this.count, this.expanded});
   final String title;
   final int? count;
+  final bool? expanded;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -170,7 +215,19 @@ class _GalleryHeading extends StatelessWidget {
             style: TextStyle(color: secondary(context), fontSize: 13),
           ),
           const SizedBox(width: 6),
-          const CupertinoListTileChevron(),
+          if (expanded case final open?)
+            AnimatedRotation(
+              turns: open ? .5 : 0,
+              duration: motionTime(context),
+              curve: motionCurve,
+              child: Icon(
+                CupertinoIcons.chevron_down,
+                size: 15,
+                color: secondary(context),
+              ),
+            )
+          else
+            const CupertinoListTileChevron(),
         ],
       ],
     ),
@@ -181,12 +238,12 @@ class _GalleryCard extends StatelessWidget {
   const _GalleryCard({
     required this.card,
     required this.vault,
-    required this.showNetwork,
+    required this.title,
     required this.onTap,
   });
   final VaultEntry card;
   final Vault vault;
-  final bool showNetwork;
+  final String? title;
   final VoidCallback onTap;
 
   @override
@@ -199,12 +256,134 @@ class _GalleryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (showNetwork) _GalleryHeading(cardNetworkTitle(card)),
+          if (title case final label?) _GalleryHeading(label),
           CardFace(entry: card, image: vault.assets[card.imageId]),
         ],
       ),
     ),
   );
+}
+
+class _InlineCardStack extends StatefulWidget {
+  const _InlineCardStack({
+    required this.controller,
+    required this.vault,
+    required this.section,
+    required this.open,
+    required this.onToggle,
+    super.key,
+  });
+  final VaultController controller;
+  final Vault vault;
+  final _CardSection section;
+  final bool open;
+  final VoidCallback onToggle;
+
+  @override
+  State<_InlineCardStack> createState() => _InlineCardStackState();
+}
+
+class _InlineCardStackState extends State<_InlineCardStack>
+    with SingleTickerProviderStateMixin {
+  late final _animation = AnimationController(
+    vsync: this,
+    value: widget.open ? 1 : 0,
+  );
+  late final _progress = _animation.drive(CurveTween(curve: motionCurve));
+  // Keep a nonzero extent even at the first frame so the sliver stays lazy.
+  late final _extent = _progress.drive(Tween<double>(begin: .08, end: 1));
+
+  @override
+  void didUpdateWidget(covariant _InlineCardStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.open == oldWidget.open) return;
+    final duration = motionTime(context);
+    if (duration == Duration.zero) {
+      _animation.value = widget.open ? 1 : 0;
+      return;
+    }
+    _animation.duration = duration;
+    if (widget.open) {
+      _animation.forward();
+    } else {
+      _animation.reverse().then((_) {
+        if (mounted && !widget.open) setState(() {});
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _animation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = widget.section.cards;
+    final vault = widget.vault;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: widget.open ? 4 : 20),
+            child: CupertinoButton(
+              key: ValueKey('card_stack_${widget.section.id}'),
+              padding: EdgeInsets.zero,
+              onPressed: widget.onToggle,
+              child: Semantics(
+                expanded: widget.open,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _GalleryHeading(
+                      widget.section.title ?? '银行卡',
+                      count: cards.length,
+                      expanded: widget.open,
+                    ),
+                    MotionExpand(
+                      open: !widget.open,
+                      child: _CardStack(
+                        cards: cards,
+                        vault: vault,
+                        style: vault.display.cardStack,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (widget.open || !_animation.isDismissed)
+          SliverList.builder(
+            itemCount: cards.length,
+            itemBuilder: (context, index) {
+              final card = cards[index];
+              return SizeTransition(
+                sizeFactor: _extent,
+                child: FadeTransition(
+                  opacity: _progress,
+                  child: IgnorePointer(
+                    ignoring: !widget.open,
+                    child: ExcludeSemantics(
+                      excluding: !widget.open,
+                      child: _GalleryCard(
+                        card: card,
+                        vault: vault,
+                        title: _cardHeading(vault.display.cardGrouping, card),
+                        onTap: () =>
+                            _openCard(context, widget.controller, card),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
 }
 
 class _CardStack extends StatelessWidget {
@@ -318,8 +497,10 @@ class CardGroupPage extends StatelessWidget {
                   itemBuilder: (context, index) => _GalleryCard(
                     card: cards[index],
                     vault: vault,
-                    showNetwork:
-                        vault.display.cardGrouping != CardGrouping.network,
+                    title: _cardHeading(
+                      vault.display.cardGrouping,
+                      cards[index],
+                    ),
                     onTap: () => _openCard(context, controller, cards[index]),
                   ),
                 ),

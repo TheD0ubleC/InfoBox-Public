@@ -110,6 +110,76 @@ void main() {
     expect(wideGap.numberChecksumValid, true);
   });
 
+  test('card labels, support numbers and decorative words stay distinct', () {
+    final card = _candidate(2), phone = _candidate(3, 13);
+    final result = CardScanFields.fromLines([
+      'EXAMPLE BANK',
+      'TEL ${_group(phone)}    CARD NO: ${_group(card)}',
+      'WORLD DEBIT',
+      'EXP 09/32',
+      'ALEX EXAMPLE',
+      'CUSTOMER SERVICE',
+      _group(phone),
+    ]);
+    expect(result.fields, {
+      'number': card,
+      'expiry': '09/32',
+      'holder': 'ALEX EXAMPLE',
+    });
+    expect(CardScanFields.fromLines(['TEL +${_group(phone)}']).number, isNull);
+    expect(
+      CardScanFields.fromLines([_group(phone), 'CARD NUMBER', _group(card)])
+          .number,
+      card,
+    );
+    expect(
+      CardScanFields.fromLines([_group(card), 'ALEX EXAMPLE', 'JAMIE SAMPLE'])
+          .holder,
+      isNull,
+    );
+  });
+
+  test('live capture waits for a consistent checksum-valid number', () {
+    final capture = LiveCardCapture();
+    final first = _candidate(1), second = _candidate(2);
+    final invalid = '${second.substring(0, second.length - 1)}0';
+    CardScanFields? at(
+      int ms,
+      String number, [
+      List<String> auxiliary = const [],
+    ]) => capture.observe([
+      _group(number),
+      ...auxiliary,
+    ], Duration(milliseconds: ms));
+    expect(at(0, first), isNull);
+    expect(at(160, invalid), isNull);
+    expect(at(320, first), isNull);
+    expect(at(480, second, ['EXP 01/30']), isNull);
+    expect(at(650, second, ['EXP 09/32', 'NAME: ALEX EXAMPLE']), isNull);
+    expect(at(820, second, ['NAME: ALEX EXAMPLE']), isNull);
+    expect(at(1000, second, ['EXP 09/32']), isNull);
+    final result = at(1240, second, ['EXP 09/32']);
+    expect(result?.fields, {'number': second, 'holder': 'ALEX EXAMPLE'});
+    expect(result?.numberChecksumValid, isTrue);
+  });
+
+  test(
+    'repeated live readings complete automatically and stale ones expire',
+    () {
+      final capture = LiveCardCapture();
+      final number = _candidate(4);
+      CardScanFields? at(int ms) => capture.observe([
+        _group(number),
+        'EXP 09/32',
+      ], Duration(milliseconds: ms));
+      expect(at(0), isNull);
+      expect(at(170), isNull);
+      expect(at(920), isNull);
+      expect(at(1090), isNull);
+      expect(at(1260)?.fields, {'number': number, 'expiry': '09/32'});
+    },
+  );
+
   test(
     'expiry prefers labels and excludes issue dates and dates with a day',
     () {
@@ -202,6 +272,7 @@ void main() {
       await start(t, '从相册选择');
       await t.pumpAndSettle();
       expect(find.text('卡号校验未通过，请核对。'), findsOneWidget);
+      expect(find.text(_group(bad)), findsOneWidget);
       expect(value(t, 'number'), isEmpty);
       await t.runAsync(() async {
         final frame =
@@ -221,6 +292,7 @@ void main() {
       await start(t, '实时扫描');
       await t.pumpAndSettle();
       expect(find.text('卡号校验未通过，请核对。'), findsNothing);
+      expect(find.text(_group(good)), findsOneWidget);
       await t.tap(find.text('填入空白项'));
       await t.pumpAndSettle();
       expect(value(t, 'number'), good);

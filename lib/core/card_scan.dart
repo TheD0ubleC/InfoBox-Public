@@ -18,6 +18,14 @@ class CardScanFields {
   };
 
   static final _numberRun = RegExp(r'[0-9](?:[ \t-]{0,2}[0-9])*');
+  static final _panLabel = RegExp(
+    r'\b(?:card\s*(?:number|no)|pan)\b|卡号|卡片号码|カード番号',
+    caseSensitive: false,
+  );
+  static final _otherNumberLabel = RegExp(
+    r'\b(?:customer\s*(?:service|care|support)|contact(?:\s*us)?|help\s*line|hot\s*line|tel(?:ephone)?|phone|mobile|call|serial(?:\s*(?:no|number))?|account\s*(?:no|number)|iban|routing|security\s*code|cvv|cvc|cid)\b|客服|服务热线|电话|安全码|序列号|電話|お問い合わせ',
+    caseSensitive: false,
+  );
   static final _date = RegExp(
     r'(?<![0-9/.-])(0?[1-9]|1[0-2])\s*[/.-]\s*((?:20)?[0-9]{2})(?![0-9]|\s*[/.-]\s*[0-9])',
   );
@@ -30,30 +38,55 @@ class CardScanFields {
     caseSensitive: false,
   );
   static final _holderLabel = RegExp(
-    r'^(?:name\s+on\s+card|card\s*holder(?:\s*name)?|持卡人(?:姓名)?)(?:\s*:\s*|\s+|$)',
+    r'(?:\bname\s+on\s+card|\bcard\s*holder(?:\s*name)?|\bname(?=\s*:)|持卡人(?:姓名)?)(?:\s*:\s*|\s+|$)',
     caseSensitive: false,
   );
   static final _name = RegExp(
     r"^[\p{L}\p{M}][\p{L}\p{M} .'’·-]{1,55}$",
     unicode: true,
   );
+  static final _printedName = RegExp(
+    r"^[\p{Script=Latin}\p{M}][\p{Script=Latin}\p{M} .'’\-]+$",
+    unicode: true,
+  );
+  static final _cardWording = RegExp(
+    r'\b(?:bank(?:ing)?|credit|debit|prepaid|visa|mastercard|union\s*pay|american\s+express|jcb|amex|discover|world|gold|silver|platinum|premium|edition|signature|service|contactless|member|card|hotline|support|official|customer|call|tel|authorized|valid|expiry|expires|issued|payment|rewards|security|international|limited|inc|ltd|corp)\b',
+    caseSensitive: false,
+  );
 
   factory CardScanFields.fromLines(Iterable<String> recognizedLines) {
+    final lines = recognizedLines
+        .take(80)
+        .map(_normalize)
+        .where((line) => line.isNotEmpty && line.length <= 250)
+        .toList();
     final validNumbers = <String>{}, failedNumbers = <String>{};
+    final taggedNumbers = <String>{}, numberRows = <String, int>{};
     final dates = <String>{}, labelledDates = <String>{};
     final names = <String>{};
     var nextHolder = false, nextExpiry = false, nextStart = false;
-    for (final raw in recognizedLines.take(80)) {
-      final line = _normalize(raw);
-      if (line.isEmpty || line.length > 250) continue;
+    var nextRole = _NumberRole.unlabelled;
+    for (final (row, line) in lines.indexed) {
       // OCR may place the expiry on the same row. Keep its month out of the PAN.
       final withoutDates = line.replaceAll(_date, '|');
       for (final run in _numberRun.allMatches(withoutDates)) {
+        final prefix = withoutDates.substring(0, run.start);
+        final role = _numberRole(prefix, nextRole);
+        if (role == _NumberRole.other || prefix.trimRight().endsWith('+')) {
+          continue;
+        }
         final number = run.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
         if (number.length >= 12 && number.length <= 19) {
           (_validNumber(number) ? validNumbers : failedNumbers).add(number);
+          numberRows.putIfAbsent(number, () => row);
+          if (role == _NumberRole.card) taggedNumbers.add(number);
         }
       }
+      // A standalone label applies to the next OCR row only.
+      final role = _numberRole(withoutDates, _NumberRole.unlabelled);
+      nextRole = _numberRun.hasMatch(withoutDates)
+          ? _NumberRole.unlabelled
+          : role;
 
       final expiryLabel = _expiryLabel.firstMatch(line);
       final startLabel = _startLabel.firstMatch(line);
@@ -85,6 +118,7 @@ class CardScanFields {
                 .trim()
                 .replaceAll(RegExp(r'\s+'), ' ');
         if (_name.hasMatch(name) &&
+            !_cardWording.hasMatch(name) &&
             !_expiryLabel.hasMatch(name) &&
             !_startLabel.hasMatch(name)) {
           names.add(name);
@@ -92,15 +126,40 @@ class CardScanFields {
         nextHolder = holderLabel != null && name.isEmpty;
       }
     }
-    final number = _unique(validNumbers.isEmpty ? failedNumbers : validNumbers);
+    final candidates = validNumbers.isEmpty ? failedNumbers : validNumbers;
+    final tagged = candidates.intersection(taggedNumbers);
+    final number = _unique(tagged.isEmpty ? candidates : tagged);
+    final numberIsValid = number != null && validNumbers.contains(number);
+    if (names.isEmpty && numberIsValid) {
+      final belowNumber = numberRows[number]! + 1;
+      for (final line in lines.skip(belowNumber).take(5)) {
+        final text = line.replaceAll(RegExp(r'\s+'), ' ');
+        final words = text.split(' ');
+        if (words.length >= 2 &&
+            words.length <= 5 &&
+            text == text.toUpperCase() &&
+            text.length <= 36 &&
+            _printedName.hasMatch(text) &&
+            !_cardWording.hasMatch(text) &&
+            !_otherNumberLabel.hasMatch(text)) {
+          names.add(text);
+        }
+      }
+    }
     return CardScanFields(
       number: number,
-      numberChecksumValid: number == null
-          ? null
-          : validNumbers.contains(number),
+      numberChecksumValid: number == null ? null : numberIsValid,
       expiry: _unique(labelledDates.isEmpty ? dates : labelledDates),
       holder: _unique(names),
     );
+  }
+
+  static _NumberRole _numberRole(String prefix, _NumberRole previous) {
+    final card = _panLabel.allMatches(prefix).lastOrNull;
+    final other = _otherNumberLabel.allMatches(prefix).lastOrNull;
+    if (other == null) return card == null ? previous : _NumberRole.card;
+    if (card == null || other.start > card.start) return _NumberRole.other;
+    return _NumberRole.card;
   }
 
   static String? _unique(Set<String> values) =>
@@ -127,4 +186,56 @@ class CardScanFields {
           .replaceAll(RegExp('[\u2010-\u2014]'), '-')
           .replaceAll(RegExp('[\u00a0\u2000-\u200a\u202f\u3000]'), ' ')
           .trim();
+}
+
+enum _NumberRole { unlabelled, card, other }
+
+/// Waits for the same valid number on distinct live scanner updates.
+class LiveCardCapture {
+  String? _number;
+  Duration _first = Duration.zero, _last = Duration.zero;
+  int _readings = 0;
+  final _dates = <String, int>{}, _holders = <String, int>{};
+
+  CardScanFields? observe(Iterable<String> lines, Duration elapsed) {
+    final frame = CardScanFields.fromLines(lines);
+    final number = frame.number;
+    final expired = elapsed - _last > const Duration(milliseconds: 600);
+    if (expired || (number != null && number != _number)) {
+      _number = null;
+      _readings = 0;
+      _dates.clear();
+      _holders.clear();
+    }
+    if (number == null || frame.numberChecksumValid != true) return null;
+    if (_number == null) {
+      _number = number;
+      _first = elapsed;
+    }
+    _last = elapsed;
+    _readings++;
+    if (frame.expiry case final expiry?) {
+      _dates.update(expiry, (count) => count + 1, ifAbsent: () => 1);
+    }
+    if (frame.holder case final holder?) {
+      _holders.update(holder, (count) => count + 1, ifAbsent: () => 1);
+    }
+
+    final span = elapsed - _first;
+    if (_readings < 3 || span < const Duration(milliseconds: 280)) return null;
+    final expiry = _supportedValue(_dates);
+    if (expiry == null && span < const Duration(milliseconds: 750)) return null;
+    return CardScanFields(
+      number: number,
+      numberChecksumValid: true,
+      expiry: expiry,
+      holder: _supportedValue(_holders),
+    );
+  }
+
+  // Leave conflicting or one-off values for manual entry.
+  String? _supportedValue(Map<String, int> readings) =>
+      readings.length == 1 && readings.values.single >= 2
+      ? readings.keys.single
+      : null;
 }

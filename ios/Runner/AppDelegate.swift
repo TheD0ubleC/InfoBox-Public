@@ -24,12 +24,16 @@ import UniformTypeIdentifiers
     }
     let motion = FlutterEventChannel(name: "dev.infobox/card-motion", binaryMessenger: registrar.messenger())
     motion.setStreamHandler(cardMotion)
+    liveCardFrames = FlutterMethodChannel(
+      name: "dev.infobox/live-card-scan", binaryMessenger: registrar.messenger()
+    )
   }
 
   private let cardMotion = CardMotionStream()
   private var clipboardChange: Int?
   private var imagePicker: MemoryImagePicker?
   private var cardScanner: CardTextScanner?
+  private var liveCardFrames: FlutterMethodChannel?
   private var authenticationContext: LAContext?
   private let keyService = "dev.infobox.vault.v1"
   private func fail(_ result: @escaping FlutterResult, _ code: String) {
@@ -78,7 +82,12 @@ import UniformTypeIdentifiers
       guard imagePicker == nil, cardScanner == nil, let presenter = activePresenter(),
         let source = args["source"] as? String, ["live", "camera", "photos"].contains(source)
       else { fail(result, "scanner_unavailable"); return }
-      let scanner = CardTextScanner { [weak self] outcome in
+      let scanner = CardTextScanner(evaluateFrame: { [weak self] lines, reply in
+        guard let channel = self?.liveCardFrames else { reply(nil); return }
+        channel.invokeMethod("frame", arguments: lines) { response in
+          reply(response as? [String])
+        }
+      }) { [weak self] outcome in
         self?.cardScanner = nil
         switch outcome {
         case .success(let lines): result(lines)

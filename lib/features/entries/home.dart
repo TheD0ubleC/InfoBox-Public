@@ -36,6 +36,7 @@ class _VaultHomeState extends State<VaultHome>
   Timer? copiedTimer;
   late int tab = widget.controller.vault!.display.startPage.index;
   String query = '';
+  String? expandedCardGroup;
   final search = TextEditingController();
   ScrollController scroll = ScrollController();
   Timer? _midnight;
@@ -77,6 +78,7 @@ class _VaultHomeState extends State<VaultHome>
   Map<String, dynamic> captureSession() => {
     'tab': tab,
     'query': query,
+    if (expandedCardGroup != null) 'expandedCardGroup': expandedCardGroup,
     'scroll': scroll.hasClients ? scroll.positions.last.pixels : 0,
   };
   @override
@@ -86,6 +88,7 @@ class _VaultHomeState extends State<VaultHome>
                 widget.controller.vault!.display.startPage.index)
             .clamp(0, 3);
     query = value['query'] as String? ?? '';
+    expandedCardGroup = value['expandedCardGroup'] as String?;
     search.text = query;
     scroll.dispose();
     scroll = ScrollController(
@@ -309,6 +312,11 @@ class _VaultHomeState extends State<VaultHome>
                                       context,
                                       widget.controller,
                                       cards,
+                                      expandedGroup: expandedCardGroup,
+                                      toggleGroup: (id) => setState(() {
+                                        expandedCardGroup =
+                                            expandedCardGroup == id ? null : id;
+                                      }),
                                       searching: searchText.isNotEmpty,
                                     ),
                                     if (contacts.isNotEmpty)

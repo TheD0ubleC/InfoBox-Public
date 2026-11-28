@@ -4,6 +4,8 @@ import UIKit
 import UniformTypeIdentifiers
 import VisionKit
 
+typealias CardFrameEvaluator = ([String], @escaping ([String]?) -> Void) -> Void
+
 /// Camera or user-selected photo in, transient text out. No photo files are created.
 final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
     UINavigationControllerDelegate, PHPickerViewControllerDelegate,
@@ -18,10 +20,13 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
   private var completion: ((Result<[String]?, Failure>) -> Void)?
   private weak var picker: UIViewController?
   private var liveReader: AnyObject?
+  private let evaluateFrame: CardFrameEvaluator
   private let worker = DispatchQueue(label: "dev.infobox.card-scan", qos: .userInitiated)
   private static let maxSide = 2400
 
-  init(completion: @escaping (Result<[String]?, Failure>) -> Void) {
+  init(evaluateFrame: @escaping CardFrameEvaluator,
+    completion: @escaping (Result<[String]?, Failure>) -> Void) {
+    self.evaluateFrame = evaluateFrame
     self.completion = completion
     super.init()
     NotificationCenter.default.addObserver(
@@ -93,7 +98,7 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
   private func presentCamera(from presenter: UIViewController, preferLive: Bool) {
     if preferLive, #available(iOS 16, *),
       DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
-      let reader = LiveCardReader { [weak self, weak presenter] outcome in
+      let reader = LiveCardReader(evaluateFrame: evaluateFrame) { [weak self, weak presenter] outcome in
         guard let self = self, self.completion != nil else { return }
         self.liveReader = nil
         switch outcome {
@@ -210,17 +215,18 @@ private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate 
     recognizedDataTypes: [.text()],
     qualityLevel: .accurate,
     recognizesMultipleItems: true,
-    isGuidanceEnabled: false,
-    isHighlightingEnabled: true
+    isHighFrameRateTrackingEnabled: true,
+    isGuidanceEnabled: true,
+    isHighlightingEnabled: false
   )
+  private let evaluateFrame: CardFrameEvaluator
   private var completion: ((Outcome) -> Void)?
   private weak var navigation: UINavigationController?
-  private var lines: [String] = []
-  private lazy var review = UIBarButtonItem(
-    title: "核对", style: .done, target: self, action: #selector(accept)
-  )
+  private var evaluating = false
+  private var lastEvaluation = -Double.infinity
 
-  init(completion: @escaping (Outcome) -> Void) {
+  init(evaluateFrame: @escaping CardFrameEvaluator, completion: @escaping (Outcome) -> Void) {
+    self.evaluateFrame = evaluateFrame
     self.completion = completion
   }
 
@@ -230,8 +236,9 @@ private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate 
     scanner.navigationItem.leftBarButtonItem = UIBarButtonItem(
       title: "取消", style: .plain, target: self, action: #selector(cancel)
     )
-    review.isEnabled = false
-    scanner.navigationItem.rightBarButtonItem = review
+    scanner.navigationItem.rightBarButtonItem = UIBarButtonItem(
+      title: "拍照", style: .plain, target: self, action: #selector(takePhoto)
+    )
     let overlay = scanner.overlayContainerView
     let guide = CardScanGuide(frame: overlay.bounds)
     guide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -259,15 +266,11 @@ private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate 
 
   func stop() {
     completion = nil
-    lines = []
     scanner.stopScanning()
   }
 
   @objc private func cancel() { close(.done(nil)) }
-  @objc private func accept() {
-    guard !lines.isEmpty else { return }
-    close(.done(lines))
-  }
+  @objc private func takePhoto() { close(.unavailable) }
 
   private func close(_ outcome: Outcome) {
     guard let callback = completion else { return }
@@ -294,7 +297,8 @@ private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate 
   }
 
   private func update(_ items: [RecognizedItem]) {
-    guard completion != nil else { return }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard completion != nil, !evaluating, now - lastEvaluation >= 0.16 else { return }
     let boxes = items.prefix(120).compactMap { item -> (CGRect, String)? in
       guard case .text(let text) = item else { return nil }
       let b = text.bounds
@@ -304,8 +308,13 @@ private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate 
         height: y.max()! - y.min()!)
       return (rect, String(text.transcript.prefix(120)))
     }
-    lines = CardOCR.lines(from: boxes, yDown: true)
-    review.isEnabled = !lines.isEmpty
+    evaluating = true
+    lastEvaluation = now
+    evaluateFrame(CardOCR.lines(from: boxes, yDown: true)) { [weak self] result in
+      guard let self = self, self.completion != nil else { return }
+      self.evaluating = false
+      if let result = result, !result.isEmpty { self.close(.done(result)) }
+    }
   }
 }
 

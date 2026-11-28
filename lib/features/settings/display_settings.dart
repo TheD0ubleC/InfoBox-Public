@@ -22,7 +22,9 @@ class DisplaySettings extends StatelessWidget {
     HomeCategory.phone: '手机号',
   };
   static const groups = {
+    CardGrouping.issuer: '按发卡机构',
     CardGrouping.network: '按卡组织',
+    CardGrouping.cardType: '按卡类型',
     CardGrouping.packs: '手动收纳包',
     CardGrouping.none: '不分组',
   };
@@ -32,6 +34,10 @@ class DisplaySettings extends StatelessWidget {
     CardStackStyle.compact: '紧凑',
     CardStackStyle.offset: '阶梯',
     CardStackStyle.fan: '扇形',
+  };
+  static const stackOpenings = {
+    CardStackOpening.page: '进入新页面',
+    CardStackOpening.inline: '原地展开',
   };
 
   Future<void> _choose<T>(
@@ -107,6 +113,18 @@ class DisplaySettings extends StatelessWidget {
                   context,
                   stacks,
                   (d, stack) => d.copy(cardStack: stack),
+                )
+              : null,
+        ),
+        ActionRow(
+          '卡堆打开方式',
+          key: const ValueKey('card_stack_opening_setting'),
+          value: stackOpenings[display.stackOpening],
+          onTap: enabled
+              ? () => _choose(
+                  context,
+                  stackOpenings,
+                  (d, opening) => d.copy(stackOpening: opening),
                 )
               : null,
         ),

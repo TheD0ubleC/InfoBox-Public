@@ -1,34 +1,41 @@
 enum HomeCategory { all, card, email, phone }
 
-enum CardGrouping { none, network, packs }
+enum CardGrouping { none, issuer, network, cardType, packs }
 
 enum CardStackStyle { none, wallet, compact, offset, fan }
+
+enum CardStackOpening { page, inline }
 
 class DisplayPreferences {
   const DisplayPreferences({
     this.startPage = HomeCategory.all,
-    this.cardGrouping = CardGrouping.network,
+    this.cardGrouping = CardGrouping.issuer,
     this.cardStack = CardStackStyle.none,
+    this.stackOpening = CardStackOpening.page,
   });
 
   final HomeCategory startPage;
   final CardGrouping cardGrouping;
   final CardStackStyle cardStack;
+  final CardStackOpening stackOpening;
 
   DisplayPreferences copy({
     HomeCategory? startPage,
     CardGrouping? cardGrouping,
     CardStackStyle? cardStack,
+    CardStackOpening? stackOpening,
   }) => DisplayPreferences(
     startPage: startPage ?? this.startPage,
     cardGrouping: cardGrouping ?? this.cardGrouping,
     cardStack: cardStack ?? this.cardStack,
+    stackOpening: stackOpening ?? this.stackOpening,
   );
 
   Map<String, dynamic> toJson() => {
     'startPage': startPage.name,
     'cardGrouping': cardGrouping.name,
     'cardStack': cardStack.name,
+    'stackOpening': stackOpening.name,
   };
 
   factory DisplayPreferences.fromJson(Map<String, dynamic> value) =>
@@ -37,10 +44,13 @@ class DisplayPreferences {
           value['startPage'] as String? ?? 'all',
         ),
         cardGrouping: CardGrouping.values.byName(
-          value['cardGrouping'] as String? ?? 'network',
+          value['cardGrouping'] as String? ?? 'issuer',
         ),
         cardStack: CardStackStyle.values.byName(
           value['cardStack'] as String? ?? 'none',
+        ),
+        stackOpening: CardStackOpening.values.byName(
+          value['stackOpening'] as String? ?? 'page',
         ),
       );
 }

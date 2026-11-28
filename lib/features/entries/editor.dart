@@ -541,10 +541,28 @@ class _EntryEditorState extends State<EntryEditor>
                 for (final item in changed.entries)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      '${labels[item.key]}  ${item.key == 'number' ? maskedCardNumber(item.value) : item.value}',
-                      style: dialogText,
-                    ),
+                    child: item.key == 'number'
+                        ? Column(
+                            children: [
+                              const Text('卡号', style: dialogText),
+                              const SizedBox(height: 4),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  groupCardDigits(item.value),
+                                  style: const TextStyle(
+                                    fontFamily: 'InfoBox Mono',
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            '${labels[item.key]}  ${item.value}',
+                            style: dialogText,
+                          ),
                   ),
                 if (recognized.numberChecksumValid == false &&
                     changed.containsKey('number'))
