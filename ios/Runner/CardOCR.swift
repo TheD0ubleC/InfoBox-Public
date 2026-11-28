@@ -23,7 +23,8 @@ enum CardOCR {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
 
-  static func recognize(_ image: CGImage) throws -> [String] {
+  static func recognize(_ image: CGImage,
+    inspect: (([(CGRect, String)]) -> Void)? = nil) throws -> [String] {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
@@ -52,6 +53,7 @@ enum CardOCR {
       guard let best = item.topCandidates(1).first, best.confidence >= 0.25 else { return nil }
       return (item.boundingBox, String(best.string.prefix(120)))
     }
+    inspect?(boxes)
     return lines(from: boxes, yDown: false)
   }
 
@@ -60,7 +62,7 @@ enum CardOCR {
     var rows: [[(CGRect, String)]] = []
     for box in ordered {
       if let index = rows.indices.last, let first = rows[index].first,
-        abs(first.0.midY - box.0.midY) <= min(first.0.height, box.0.height) * 0.5 {
+        sameRow(first, box) {
         rows[index].append(box)
       } else {
         rows.append([box])
@@ -69,15 +71,54 @@ enum CardOCR {
     return rows.prefix(80).map { row in
       let sorted = row.sorted { $0.0.minX < $1.0.minX }
       var line = "", previous: CGRect?
-      for (bounds, text) in sorted {
-        if let previous = previous {
-          let gap = bounds.minX - previous.maxX
-          line += gap > max(previous.height, bounds.height) * 2 ? "   " : " "
+      var previousText = ""
+      for (bounds, original) in sorted {
+        var text = original
+        if let last = previous {
+          let gap = bounds.minX - last.maxX
+          if gap < 0 {
+            text = removingOverlap(left: previousText, right: text, fraction: -gap / bounds.width)
+          }
+          if text.isEmpty { continue }
+          line += gap > max(last.height, bounds.height) * 2 ? "   " : " "
         }
         line += text
         previous = bounds
+        previousText = original
       }
       return line
     }
+  }
+
+  private static func sameRow(_ first: (CGRect, String), _ next: (CGRect, String)) -> Bool {
+    let a = first.0, b = next.0
+    let height = min(a.height, b.height)
+    let changeY = abs(a.midY - b.midY)
+    if changeY <= height * 0.5 { return true }
+    // A small angle can separate the bounding boxes of groups on the same PAN.
+    let gap = max(a.minX - b.maxX, b.minX - a.maxX)
+    return changeY <= height * 0.95 &&
+      gap >= -height * 0.4 && gap <= height * 2 &&
+      max(a.height, b.height) < height * 1.6 &&
+      numberGroups(first.1) != nil && numberGroups(next.1) != nil
+  }
+
+  private static func numberGroups(_ text: String) -> [Substring]? {
+    let words = text.split(whereSeparator: \.isWhitespace)
+    return !words.isEmpty && words.allSatisfy { $0.count >= 3 && $0.allSatisfy(\.isNumber) }
+      ? words : nil
+  }
+
+  private static func removingOverlap(left: String, right: String, fraction: CGFloat) -> String {
+    // Only collapse identical groups when their observations also overlap.
+    guard let a = numberGroups(left), let b = numberGroups(right) else { return right }
+    for count in stride(from: min(a.count, b.count), through: 1, by: -1) {
+      let prefix = b.prefix(count)
+      let expected = CGFloat(prefix.joined(separator: " ").count) / CGFloat(right.count)
+      if fraction >= expected * 0.65, a.suffix(count).elementsEqual(prefix) {
+        return b.dropFirst(count).joined(separator: " ")
+      }
+    }
+    return right
   }
 }

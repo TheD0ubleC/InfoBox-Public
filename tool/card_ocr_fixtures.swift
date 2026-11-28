@@ -6,12 +6,17 @@ import UniformTypeIdentifiers
 
 // These are OCR fixtures, not card artwork shipped with the app.
 private struct Sample: Encodable {
+  struct Observation: Encodable {
+    let bounds: CGRect
+    let text: String
+  }
   let name: String
   let number: String?
   let expiry: String?
   let holder: String?
   let checksum: Bool?
   let lines: [String]
+  let observations: [Observation]
 }
 
 private enum Style {
@@ -46,10 +51,14 @@ struct CardOCRFixtures {
       let url = folder.appendingPathComponent(name + (sideways ? ".jpg" : ".png"))
       try data.write(to: url)
       guard let upright = CardOCR.uprightImage(data) else { throw FixtureError.loadingFailed }
+      var observations: [Sample.Observation] = []
+      let lines = try CardOCR.recognize(upright) { boxes in
+        observations = boxes.map { Sample.Observation(bounds: $0.0, text: $0.1) }
+      }
       return Sample(
         name: name, number: style == .masked ? nil : number, expiry: expiry,
         holder: holder, checksum: style == .masked ? nil : style != .invalid,
-        lines: try CardOCR.recognize(upright)
+        lines: lines, observations: observations
       )
     }
     try JSONEncoder().encode(results).write(to: folder.appendingPathComponent("results.json"))
