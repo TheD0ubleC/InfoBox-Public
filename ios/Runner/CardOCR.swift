@@ -1,4 +1,7 @@
 import CoreGraphics
+#if os(macOS)
+import CoreML
+#endif
 import Foundation
 import ImageIO
 import Vision
@@ -22,10 +25,6 @@ enum CardOCR {
 
   static func recognize(_ image: CGImage) throws -> [String] {
     let request = VNRecognizeTextRequest()
-    #if os(macOS)
-    // The CI VM has no usable camera or accelerator for Vision.
-    request.usesCPUOnly = true
-    #endif
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
     if let supported = try? request.supportedRecognitionLanguages() {
@@ -34,6 +33,19 @@ enum CardOCR {
       }
       if !languages.isEmpty { request.recognitionLanguages = languages }
     }
+    #if os(macOS)
+    // The CI VM runs Vision on the CPU.
+    if #available(macOS 14, *), let stages = try? request.supportedComputeStageDevices {
+      for (stage, devices) in stages {
+        if let cpu = devices.first(where: { device in
+          if case .cpu = device { return true }
+          return false
+        }) {
+          request.setComputeDevice(cpu, for: stage)
+        }
+      }
+    }
+    #endif
     try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
     // Vision can return separate observations for groups of a card number.
     let boxes = (request.results ?? []).prefix(120).compactMap { item -> (CGRect, String)? in

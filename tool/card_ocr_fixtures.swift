@@ -113,7 +113,7 @@ struct CardOCRFixtures {
       canvas.fill(CGRect(x: 0, y: 435, width: 1000, height: 106))
       canvas.setFillColor(color(0.97, 0.97, 0.94))
       canvas.fill(CGRect(x: 62, y: 329, width: 852, height: 65))
-      text("SECURITY CODE  (String(repeating: "8", count: 3))",
+      text("SECURITY CODE  " + String(repeating: "8", count: 3),
         at: CGPoint(x: 82, y: 350), size: 27, ink: ink, in: canvas)
     } else {
       if style == .glare, let glare = CGGradient(

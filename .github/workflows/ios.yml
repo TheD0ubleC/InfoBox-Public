@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.ref }}-${{ inputs.tests_only && 'tests' || 'build' }}
   cancel-in-progress: true
 
 jobs:
