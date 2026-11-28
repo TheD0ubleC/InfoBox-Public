@@ -94,6 +94,8 @@ Swift 通道已接入 LocalAuthentication（生物识别或设备密码）、带
 
 ## 检查
 
+macOS CI 在编译 IPA 前会生成虚构卡片图，经实际的 Apple Vision 和 Dart 解析检查卡号、有效期、持卡人和校验结果。手动运行 `Build iOS (unsigned)` 时勾选 `tests_only`，可单独运行检查并下载虚构样图。iPhone 实时取景和对焦仍需在设备上验证。
+
 ```powershell
 dart format --output=none --set-exit-if-changed lib test
 flutter analyze

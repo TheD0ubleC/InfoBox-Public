@@ -2,6 +2,11 @@ name: Build iOS (unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      tests_only:
+        description: 'Run the checks and Apple Vision fixtures without building an IPA'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -10,6 +15,7 @@ on:
       - 'lib/**'
       - 'assets/**'
       - 'test/**'
+      - 'tool/card_ocr_fixtures.swift'
       - 'pubspec.*'
 
 permissions:
@@ -71,6 +77,14 @@ jobs:
           dart format --output=none --set-exit-if-changed lib test
           flutter --no-version-check analyze --no-pub
 
+      - name: Test Apple Vision on synthetic cards
+        run: |
+          set -euo pipefail
+          xcrun swiftc -O ios/Runner/CardOCR.swift tool/card_ocr_fixtures.swift -o "$RUNNER_TEMP/card-ocr-fixtures"
+          "$RUNNER_TEMP/card-ocr-fixtures" "$RUNNER_TEMP/infobox-ocr-fixtures"
+          INFOBOX_CARD_OCR_FIXTURES="$RUNNER_TEMP/infobox-ocr-fixtures/results.json" \
+            flutter --no-version-check test --no-pub test/card_scan_test.dart --name 'Apple Vision fixture:' --reporter expanded
+
       - name: Test platform-independent core logic
         run: flutter --no-version-check test --no-pub test/core_test.dart test/contacts_design_test.dart --reporter expanded
 
@@ -87,6 +101,7 @@ jobs:
         run: flutter --no-version-check test --no-pub test/card_scan_test.dart test/card_gallery_test.dart test/card_presentation_test.dart --reporter expanded
 
       - name: Build unsigned iPhone release
+        if: ${{ !inputs.tests_only }}
         run: |
           set -euo pipefail
           flutter --no-version-check build ios --release --no-codesign --no-pub 2>&1 | tee "$RUNNER_TEMP/infobox-ios-build.log"
@@ -95,6 +110,7 @@ jobs:
           xcrun lipo -archs build/ios/iphoneos/Runner.app/Runner | grep -w arm64
 
       - name: Package unsigned IPA
+        if: ${{ !inputs.tests_only }}
         run: |
           set -euo pipefail
           mkdir -p build/ios/unsigned/Payload dist/ios
@@ -117,6 +133,7 @@ jobs:
           SUMMARY
 
       - name: Upload unsigned IPA
+        if: ${{ !inputs.tests_only }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: infobox-ios-unsigned
@@ -126,10 +143,19 @@ jobs:
           compression-level: 0
 
       - name: Upload Xcode build log
-        if: always()
+        if: ${{ always() && !inputs.tests_only }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: infobox-ios-build-log
           path: ${{ runner.temp }}/infobox-ios-build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload synthetic OCR fixtures for review
+        if: ${{ failure() || inputs.tests_only }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: infobox-synthetic-ocr-fixtures
+          path: ${{ runner.temp }}/infobox-ocr-fixtures/
           if-no-files-found: ignore
           retention-days: 7

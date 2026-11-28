@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -26,6 +27,22 @@ String _group(String digits) => List.generate((digits.length + 3) ~/ 4, (i) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final fixtures = Platform.environment['INFOBOX_CARD_OCR_FIXTURES'];
+  if (fixtures != null) {
+    final samples = jsonDecode(File(fixtures).readAsStringSync()) as List;
+    if (samples.isEmpty) throw StateError('No Apple Vision fixtures were run');
+    for (final sample in samples.cast<Map<String, dynamic>>()) {
+      test('Apple Vision fixture: ${sample['name']}', () {
+        final scanned = CardScanFields.fromLines(
+          (sample['lines'] as List).cast<String>(),
+        );
+        expect(scanned.number, sample['number']);
+        expect(scanned.expiry, sample['expiry']);
+        expect(scanned.holder, sample['holder']);
+        expect(scanned.numberChecksumValid, sample['checksum']);
+      });
+    }
+  }
   setUpAll(() async {
     await (FontLoader(
       'InfoBox Sans',

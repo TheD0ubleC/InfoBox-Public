@@ -1,9 +1,7 @@
 import AVFoundation
-import ImageIO
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
-import Vision
 import VisionKit
 
 /// Camera or user-selected photo in, transient text out. No photo files are created.
@@ -21,7 +19,6 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
   private weak var picker: UIViewController?
   private var liveReader: AnyObject?
   private let worker = DispatchQueue(label: "dev.infobox.card-scan", qos: .userInitiated)
-  private static let imageLimit = 24 * 1024 * 1024
   private static let maxSide = 2400
 
   init(completion: @escaping (Result<[String]?, Failure>) -> Void) {
@@ -158,7 +155,7 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
       provider.loadDataRepresentation(forTypeIdentifier: type) { [weak self] data, _ in
         self?.recognize {
           guard let data = data else { return nil }
-          return Self.uprightLibraryImage(data)
+          return CardOCR.uprightImage(data)
         }
       }
     }
@@ -182,38 +179,13 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
     }.cgImage
   }
 
-  private static func uprightLibraryImage(_ data: Data) -> CGImage? {
-    guard data.count <= imageLimit,
-      let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
-      let w = props[kCGImagePropertyPixelWidth as String] as? Int,
-      let h = props[kCGImagePropertyPixelHeight as String] as? Int,
-      w > 0, h > 0, w <= 80_000_000 / h else { return nil }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: maxSide,
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-  }
-
   private func recognize(_ image: @escaping () -> CGImage?) {
     worker.async { [weak self] in
       autoreleasepool {
         let outcome: Result<[String]?, Failure>
         if let frame = image() {
           do {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            if let supported = try? request.supportedRecognitionLanguages() {
-              let languages = ["en-US", "zh-Hans", "zh-Hant", "ja-JP"].filter {
-                supported.contains($0)
-              }
-              if !languages.isEmpty { request.recognitionLanguages = languages }
-            }
-            try VNImageRequestHandler(cgImage: frame, orientation: .up).perform([request])
-            outcome = .success(Self.joinRows(request.results ?? []))
+            outcome = .success(try CardOCR.recognize(frame))
           } catch {
             outcome = .failure(.recognitionFailed)
           }
@@ -225,40 +197,6 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
     }
   }
 
-  /// Vision may return spaced groups of a card number as separate observations.
-  private static func joinRows(_ observations: [VNRecognizedTextObservation]) -> [String] {
-    let boxes = observations.prefix(120).compactMap { item -> (CGRect, String)? in
-      guard let best = item.topCandidates(1).first, best.confidence >= 0.25 else { return nil }
-      return (item.boundingBox, String(best.string.prefix(120)))
-    }
-    return lines(from: boxes, yDown: false)
-  }
-
-  fileprivate static func lines(from boxes: [(CGRect, String)], yDown: Bool) -> [String] {
-    let ordered = boxes.sorted { yDown ? $0.0.midY < $1.0.midY : $0.0.midY > $1.0.midY }
-    var rows: [[(CGRect, String)]] = []
-    for box in ordered {
-      if let index = rows.indices.last, let first = rows[index].first,
-        abs(first.0.midY - box.0.midY) <= min(first.0.height, box.0.height) * 0.5 {
-        rows[index].append(box)
-      } else {
-        rows.append([box])
-      }
-    }
-    return rows.prefix(80).map { row in
-      let sorted = row.sorted { $0.0.minX < $1.0.minX }
-      var line = "", previous: CGRect?
-      for (bounds, text) in sorted {
-        if let previous = previous {
-          let gap = bounds.minX - previous.maxX
-          line += gap > max(previous.height, bounds.height) * 2 ? "   " : " "
-        }
-        line += text
-        previous = bounds
-      }
-      return line
-    }
-  }
 }
 
 @available(iOS 16.0, *)
@@ -366,7 +304,7 @@ private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate 
         height: y.max()! - y.min()!)
       return (rect, String(text.transcript.prefix(120)))
     }
-    lines = CardTextScanner.lines(from: boxes, yDown: true)
+    lines = CardOCR.lines(from: boxes, yDown: true)
     review.isEnabled = !lines.isEmpty
   }
 }
