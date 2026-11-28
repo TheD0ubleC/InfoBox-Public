@@ -474,6 +474,10 @@ class _EntryEditorState extends State<EntryEditor>
       builder: (c) => CupertinoActionSheet(
         actions: [
           CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(c, CardScanSource.live),
+            child: const Text('实时扫描', style: dialogText),
+          ),
+          CupertinoActionSheetAction(
             onPressed: () => Navigator.pop(c, CardScanSource.camera),
             child: const Text('拍照', style: dialogText),
           ),
@@ -505,7 +509,7 @@ class _EntryEditorState extends State<EntryEditor>
       final recognized = CardScanFields.fromLines(lines);
       final fields = recognized.fields;
       if (fields.isEmpty) {
-        setState(() => error = '未识别到卡片信息，请拍清楚后重试。');
+        setState(() => error = '未识别到卡片信息，请对准卡号后重试。');
         return;
       }
       final changed = Map.of(fields)

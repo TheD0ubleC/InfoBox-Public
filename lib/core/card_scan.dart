@@ -17,7 +17,7 @@ class CardScanFields {
     'holder': ?holder,
   };
 
-  static final _numberRun = RegExp(r'[0-9](?:[ \t-]*[0-9])*');
+  static final _numberRun = RegExp(r'[0-9](?:[ \t-]{0,2}[0-9])*');
   static final _date = RegExp(
     r'(?<![0-9/.-])(0?[1-9]|1[0-2])\s*[/.-]\s*((?:20)?[0-9]{2})(?![0-9]|\s*[/.-]\s*[0-9])',
   );
@@ -46,7 +46,9 @@ class CardScanFields {
     for (final raw in recognizedLines.take(80)) {
       final line = _normalize(raw);
       if (line.isEmpty || line.length > 250) continue;
-      for (final run in _numberRun.allMatches(line)) {
+      // OCR may place the expiry on the same row. Keep its month out of the PAN.
+      final withoutDates = line.replaceAll(_date, '|');
+      for (final run in _numberRun.allMatches(withoutDates)) {
         final number = run.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
         if (number.length >= 12 && number.length <= 19) {
           (_validNumber(number) ? validNumbers : failedNumbers).add(number);

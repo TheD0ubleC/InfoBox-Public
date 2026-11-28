@@ -80,6 +80,19 @@ void main() {
     },
   );
 
+  test('expiry or security code beside the card number stays separate', () {
+    final number = _candidate(2);
+    final expiry = CardScanFields.fromLines(['${_group(number)} 12/31']);
+    expect(expiry.number, number);
+    expect(expiry.numberChecksumValid, true);
+    expect(expiry.expiry, '12/31');
+    final wideGap = CardScanFields.fromLines([
+      '${_group(number)}   ${'0' * 3}',
+    ]);
+    expect(wideGap.fields, {'number': number});
+    expect(wideGap.numberChecksumValid, true);
+  });
+
   test(
     'expiry prefers labels and excludes issue dates and dates with a day',
     () {
@@ -188,7 +201,7 @@ void main() {
       await t.pumpAndSettle();
       expect(value(t, 'number'), isEmpty);
       lines = [_group(good), 'EXP 09/30', 'NAME ON CARD: EXAMPLE PERSON'];
-      await start(t, '拍照');
+      await start(t, '实时扫描');
       await t.pumpAndSettle();
       expect(find.text('卡号校验未通过，请核对。'), findsNothing);
       await t.tap(find.text('填入空白项'));
@@ -204,7 +217,7 @@ void main() {
       expect(value(t, 'expiry'), '09/30');
       expect(sources, [
         CardScanSource.photos,
-        CardScanSource.camera,
+        CardScanSource.live,
         CardScanSource.camera,
       ]);
       expect(t.takeException(), isNull);

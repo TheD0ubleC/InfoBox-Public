@@ -4,6 +4,7 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 import Vision
+import VisionKit
 
 /// Camera or user-selected photo in, transient text out. No photo files are created.
 final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
@@ -18,13 +19,23 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
 
   private var completion: ((Result<[String]?, Failure>) -> Void)?
   private weak var picker: UIViewController?
+  private var liveReader: AnyObject?
   private let worker = DispatchQueue(label: "dev.infobox.card-scan", qos: .userInitiated)
   private static let imageLimit = 24 * 1024 * 1024
   private static let maxSide = 2400
 
   init(completion: @escaping (Result<[String]?, Failure>) -> Void) {
     self.completion = completion
+    super.init()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(backgrounded), name: UIScene.didEnterBackgroundNotification,
+      object: nil
+    )
   }
+
+  deinit { NotificationCenter.default.removeObserver(self) }
+
+  @objc private func backgrounded(_ notification: Notification) { cancel() }
 
   private func finish(_ result: Result<[String]?, Failure>) {
     let pending = completion
@@ -33,12 +44,14 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
   }
 
   func cancel() {
+    if #available(iOS 16, *) { (liveReader as? LiveCardReader)?.stop() }
+    liveReader = nil
     picker?.dismiss(animated: false)
     picker = nil
     finish(.success(nil))
   }
 
-  func present(from presenter: UIViewController, camera: Bool) {
+  func present(from presenter: UIViewController, camera: Bool, preferLive: Bool) {
     if !camera {
       var config = PHPickerConfiguration()
       config.filter = .images
@@ -58,7 +71,7 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
     }
     switch AVCaptureDevice.authorizationStatus(for: .video) {
     case .authorized:
-      presentCamera(from: presenter)
+      presentCamera(from: presenter, preferLive: preferLive)
     case .notDetermined:
       AVCaptureDevice.requestAccess(for: .video) { [weak self, weak presenter] allowed in
         DispatchQueue.main.async {
@@ -70,7 +83,7 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
             self.finish(.success(nil))
             return
           }
-          self.presentCamera(from: presenter)
+          self.presentCamera(from: presenter, preferLive: preferLive)
         }
       }
     case .denied, .restricted:
@@ -80,7 +93,26 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
     }
   }
 
-  private func presentCamera(from presenter: UIViewController) {
+  private func presentCamera(from presenter: UIViewController, preferLive: Bool) {
+    if preferLive, #available(iOS 16, *),
+      DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
+      let reader = LiveCardReader { [weak self, weak presenter] outcome in
+        guard let self = self, self.completion != nil else { return }
+        self.liveReader = nil
+        switch outcome {
+        case .done(let lines): self.finish(.success(lines))
+        case .unavailable:
+          guard let presenter = presenter, presenter.viewIfLoaded?.window != nil,
+            UIApplication.shared.applicationState != .background else {
+            self.finish(.success(nil)); return
+          }
+          self.presentCamera(from: presenter, preferLive: false)
+        }
+      }
+      liveReader = reader
+      picker = reader.present(from: presenter)
+      return
+    }
     let camera = UIImagePickerController()
     camera.sourceType = .camera
     camera.mediaTypes = [UTType.image.identifier]
@@ -198,9 +230,14 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
     let boxes = observations.prefix(120).compactMap { item -> (CGRect, String)? in
       guard let best = item.topCandidates(1).first, best.confidence >= 0.25 else { return nil }
       return (item.boundingBox, String(best.string.prefix(120)))
-    }.sorted { $0.0.midY > $1.0.midY }
+    }
+    return lines(from: boxes, yDown: false)
+  }
+
+  fileprivate static func lines(from boxes: [(CGRect, String)], yDown: Bool) -> [String] {
+    let ordered = boxes.sorted { yDown ? $0.0.midY < $1.0.midY : $0.0.midY > $1.0.midY }
     var rows: [[(CGRect, String)]] = []
-    for box in boxes {
+    for box in ordered {
       if let index = rows.indices.last, let first = rows[index].first,
         abs(first.0.midY - box.0.midY) <= min(first.0.height, box.0.height) * 0.5 {
         rows[index].append(box)
@@ -209,7 +246,158 @@ final class CardTextScanner: NSObject, UIImagePickerControllerDelegate,
       }
     }
     return rows.prefix(80).map { row in
-      row.sorted { $0.0.minX < $1.0.minX }.map { $0.1 }.joined(separator: " ")
+      let sorted = row.sorted { $0.0.minX < $1.0.minX }
+      var line = "", previous: CGRect?
+      for (bounds, text) in sorted {
+        if let previous = previous {
+          let gap = bounds.minX - previous.maxX
+          line += gap > max(previous.height, bounds.height) * 2 ? "   " : " "
+        }
+        line += text
+        previous = bounds
+      }
+      return line
     }
+  }
+}
+
+@available(iOS 16.0, *)
+private final class LiveCardReader: NSObject, DataScannerViewControllerDelegate {
+  enum Outcome {
+    case done([String]?)
+    case unavailable
+  }
+
+  private let scanner = DataScannerViewController(
+    recognizedDataTypes: [.text()],
+    qualityLevel: .accurate,
+    recognizesMultipleItems: true,
+    isGuidanceEnabled: false,
+    isHighlightingEnabled: true
+  )
+  private var completion: ((Outcome) -> Void)?
+  private weak var navigation: UINavigationController?
+  private var lines: [String] = []
+  private lazy var review = UIBarButtonItem(
+    title: "核对", style: .done, target: self, action: #selector(accept)
+  )
+
+  init(completion: @escaping (Outcome) -> Void) {
+    self.completion = completion
+  }
+
+  func present(from presenter: UIViewController) -> UINavigationController {
+    scanner.delegate = self
+    scanner.navigationItem.title = "扫描卡片"
+    scanner.navigationItem.leftBarButtonItem = UIBarButtonItem(
+      title: "取消", style: .plain, target: self, action: #selector(cancel)
+    )
+    review.isEnabled = false
+    scanner.navigationItem.rightBarButtonItem = review
+    let overlay = scanner.overlayContainerView
+    let guide = CardScanGuide(frame: overlay.bounds)
+    guide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    guide.onLayout = { [weak scanner, weak guide] rect in
+      guard let scanner = scanner, let guide = guide else { return }
+      let region = guide.convert(rect, to: scanner.view)
+      if scanner.regionOfInterest != region {
+        scanner.regionOfInterest = region
+      }
+    }
+    overlay.addSubview(guide)
+    let navigation = UINavigationController(rootViewController: scanner)
+    navigation.modalPresentationStyle = .fullScreen
+    self.navigation = navigation
+    presenter.present(navigation, animated: true) { [weak self] in
+      guard let self = self, self.completion != nil else { return }
+      do {
+        try self.scanner.startScanning()
+      } catch {
+        self.close(.unavailable)
+      }
+    }
+    return navigation
+  }
+
+  func stop() {
+    completion = nil
+    lines = []
+    scanner.stopScanning()
+  }
+
+  @objc private func cancel() { close(.done(nil)) }
+  @objc private func accept() {
+    guard !lines.isEmpty else { return }
+    close(.done(lines))
+  }
+
+  private func close(_ outcome: Outcome) {
+    guard let callback = completion else { return }
+    stop()
+    if let navigation = navigation {
+      navigation.dismiss(animated: true) { callback(outcome) }
+    } else {
+      callback(outcome)
+    }
+  }
+
+  func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
+    allItems: [RecognizedItem]) { update(allItems) }
+
+  func dataScanner(_ scanner: DataScannerViewController, didUpdate updatedItems: [RecognizedItem],
+    allItems: [RecognizedItem]) { update(allItems) }
+
+  func dataScanner(_ scanner: DataScannerViewController, didRemove removedItems: [RecognizedItem],
+    allItems: [RecognizedItem]) { update(allItems) }
+
+  func dataScanner(_ scanner: DataScannerViewController,
+    becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+    close(.unavailable)
+  }
+
+  private func update(_ items: [RecognizedItem]) {
+    guard completion != nil else { return }
+    let boxes = items.prefix(120).compactMap { item -> (CGRect, String)? in
+      guard case .text(let text) = item else { return nil }
+      let b = text.bounds
+      let x = [b.topLeft.x, b.topRight.x, b.bottomLeft.x, b.bottomRight.x]
+      let y = [b.topLeft.y, b.topRight.y, b.bottomLeft.y, b.bottomRight.y]
+      let rect = CGRect(x: x.min()!, y: y.min()!, width: x.max()! - x.min()!,
+        height: y.max()! - y.min()!)
+      return (rect, String(text.transcript.prefix(120)))
+    }
+    lines = CardTextScanner.lines(from: boxes, yDown: true)
+    review.isEnabled = !lines.isEmpty
+  }
+}
+
+@available(iOS 16.0, *)
+private final class CardScanGuide: UIView {
+  private let frameLayer = CALayer()
+  var onLayout: ((CGRect) -> Void)?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isUserInteractionEnabled = false
+    frameLayer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
+    frameLayer.borderWidth = 1
+    frameLayer.cornerRadius = 14
+    layer.addSublayer(frameLayer)
+  }
+
+  required init?(coder: NSCoder) { return nil }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let width = min(bounds.width * 0.90, bounds.height * 0.84 * 1.586)
+    guard width > 0 else { return }
+    let height = width / 1.586
+    let rect = CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+      width: width, height: height)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    frameLayer.frame = rect
+    CATransaction.commit()
+    onLayout?(rect)
   }
 }

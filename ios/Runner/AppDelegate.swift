@@ -76,7 +76,7 @@ import UniformTypeIdentifiers
       picker.present(from: presenter, photos: args["source"] as? String == "photos")
     case "scanCard":
       guard imagePicker == nil, cardScanner == nil, let presenter = activePresenter(),
-        let source = args["source"] as? String, ["camera", "photos"].contains(source)
+        let source = args["source"] as? String, ["live", "camera", "photos"].contains(source)
       else { fail(result, "scanner_unavailable"); return }
       let scanner = CardTextScanner { [weak self] outcome in
         self?.cardScanner = nil
@@ -87,7 +87,7 @@ import UniformTypeIdentifiers
         }
       }
       cardScanner = scanner
-      scanner.present(from: presenter, camera: source == "camera")
+      scanner.present(from: presenter, camera: source != "photos", preferLive: source == "live")
     case "cancelCardScan":
       cardScanner?.cancel()
       result(nil)

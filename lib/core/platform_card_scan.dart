@@ -1,6 +1,6 @@
 import 'security/platform_security.dart';
 
-enum CardScanSource { camera, photos }
+enum CardScanSource { live, camera, photos }
 
 typedef CardScanLoader = Future<List<String>?> Function(CardScanSource source);
 
