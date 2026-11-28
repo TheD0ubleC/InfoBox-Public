@@ -69,7 +69,7 @@ enum CardOCR {
       }
     }
     return rows.prefix(80).map { row in
-      let sorted = row.sorted { $0.0.minX < $1.0.minX }
+      let sorted = withoutNestedNumbers(row).sorted { $0.0.minX < $1.0.minX }
       var line = "", previous: CGRect?
       var previousText = ""
       for (bounds, original) in sorted {
@@ -107,6 +107,22 @@ enum CardOCR {
     let words = text.split(whereSeparator: \.isWhitespace)
     return !words.isEmpty && words.allSatisfy { $0.count >= 3 && $0.allSatisfy(\.isNumber) }
       ? words : nil
+  }
+
+  private static func withoutNestedNumbers(_ row: [(CGRect, String)]) -> [(CGRect, String)] {
+    var kept: [(CGRect, String)] = []
+    for (bounds, text) in row.sorted(by: { $0.0.width > $1.0.width }) {
+      if let groups = numberGroups(text), kept.contains(where: { whole in
+        let overlap = whole.0.intersection(bounds)
+        guard overlap.width >= bounds.width * 0.8, overlap.height >= bounds.height * 0.65,
+          let tokens = numberGroups(whole.1), tokens.count >= groups.count else { return false }
+        return (0...(tokens.count - groups.count)).contains { start in
+          tokens.dropFirst(start).prefix(groups.count).elementsEqual(groups)
+        }
+      }) { continue }
+      kept.append((bounds, text))
+    }
+    return kept
   }
 
   private static func removingOverlap(left: String, right: String, fraction: CGFloat) -> String {
