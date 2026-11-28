@@ -10,6 +10,7 @@ import 'package:infobox/core/display_preferences.dart';
 import 'package:infobox/core/models.dart';
 import 'package:infobox/features/cards/card_packs.dart';
 import 'package:infobox/features/cards/gallery.dart';
+import 'package:infobox/features/entries/detail.dart';
 import 'package:infobox/main.dart';
 
 import 'support.dart';
@@ -108,16 +109,31 @@ void main() {
       }
 
       expect(c.vault!.display.cardGrouping, CardGrouping.issuer);
-      expect(find.text('示例机构'), findsWidgets);
-      expect(find.text(a.title), findsNothing);
+      expect(c.vault!.display.stackScope, CardStackScope.all);
+      expect(c.vault!.display.cardStack, CardStackStyle.wallet);
       expect(card(a), findsOneWidget);
+      final cards = c.vault!.orderedEntries(kind: EntryKind.card);
+      expect(t.getSize(card(cards.first)).height, lessThan(70));
+      expect(t.getSize(card(cards.last)).height, greaterThan(200));
+      await picture('all-stack');
+      await t.tap(card(cards.first));
+      await t.pumpAndSettle();
+      expect(
+        t.widget<EntryDetail>(find.byType(EntryDetail)).id,
+        cards.first.id,
+      );
+      expect(find.byType(CardGroupPage), findsNothing);
+      await pop();
       await settings();
+      await choose('card_stack_scope_setting', '按分组堆叠');
       await choose('card_stack_setting', '钱包');
       await choose('card_stack_opening_setting', '原地展开');
       await choose('default_page_setting', '银行卡');
       await pop();
       final issuerStack = stack('issuer:示例机构');
       expect(issuerStack, findsOneWidget);
+      expect(find.text('示例机构'), findsWidgets);
+      expect(find.text(a.title), findsNothing);
       expect(card(a), findsNothing);
       await t.tap(issuerStack);
       await t.pump();

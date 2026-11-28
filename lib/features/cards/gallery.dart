@@ -6,6 +6,7 @@ import '../../app/controller.dart';
 import '../../app/motion.dart';
 import '../../app/route.dart';
 import '../../app/ui.dart';
+import '../../core/card_design.dart';
 import '../../core/card_network.dart';
 import '../../core/display_preferences.dart';
 import '../../core/models.dart';
@@ -116,6 +117,34 @@ List<Widget> cardGallerySlivers(
   if (cards.isEmpty) return [];
   final vault = controller.vault!;
   final layout = vault.display.cardStack;
+  if (!searching &&
+      cards.length > 1 &&
+      layout != CardStackStyle.none &&
+      vault.display.stackScope == CardStackScope.all) {
+    return [
+      SliverList.builder(
+        key: const ValueKey('all_cards_stack'),
+        itemCount: cards.length,
+        itemBuilder: (context, index) {
+          final card = cards[index];
+          if (index == cards.length - 1) {
+            return _GalleryCard(
+              card: card,
+              vault: vault,
+              title: null,
+              onTap: () => _openCard(context, controller, card),
+            );
+          }
+          return _CardStackTab(
+            card: card,
+            vault: vault,
+            depth: math.min(cards.length - 1 - index, 3),
+            onTap: () => _openCard(context, controller, card),
+          );
+        },
+      ),
+    ];
+  }
   final slivers = <Widget>[];
   for (final section in _sections(vault, cards)) {
     final stacked =
@@ -184,6 +213,109 @@ List<Widget> cardGallerySlivers(
     );
   }
   return slivers;
+}
+
+class _CardStackTab extends StatelessWidget {
+  const _CardStackTab({
+    required this.card,
+    required this.vault,
+    required this.depth,
+    required this.onTap,
+  });
+
+  final VaultEntry card;
+  final Vault vault;
+  final int depth;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = vault.display.cardStack;
+    final inset = style == CardStackStyle.compact ? 3.0 * depth : 0.0;
+    final offset = style == CardStackStyle.offset ? 6.0 * depth : 0.0;
+    final angle = style == CardStackStyle.fan ? -.012 * depth : 0.0;
+    final design = CardDesign.decode(card.value('cardDesign'));
+    final bank = _fieldTitle(card, 'bank');
+    final digits = card.value('number').replaceAll(RegExp(r'\D'), '');
+    final lastFour =
+        design.element(CardField.number).visible && digits.length >= 4
+        ? digits.substring(digits.length - 4)
+        : null;
+    final name = bank.isEmpty || lastFour == null ? card.title : bank;
+    return Padding(
+      padding: EdgeInsets.only(left: inset, right: inset + offset),
+      child: CupertinoButton(
+        key: ValueKey('card_entry_${card.id}'),
+        padding: EdgeInsets.zero,
+        onPressed: onTap,
+        child: Transform(
+          alignment: Alignment.bottomCenter,
+          transform: Matrix4.rotationZ(angle),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            child: SizedBox(
+              height: style == CardStackStyle.compact ? 44 : 54,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ExcludeSemantics(
+                    child: OverflowBox(
+                      alignment: Alignment.topCenter,
+                      minHeight: 0,
+                      maxHeight: double.infinity,
+                      child: CardFace(
+                        entry: card,
+                        image: vault.assets[card.imageId],
+                        design: design.copy(elements: const []),
+                      ),
+                    ),
+                  ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x99000000), Color(0x63000000)],
+                      ),
+                      border: Border(top: BorderSide(color: Color(0x55ffffff))),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xffffffff),
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (lastFour != null)
+                          Text(
+                            '•• $lastFour',
+                            style: const TextStyle(
+                              color: Color(0xffefeff2),
+                              fontFamily: 'InfoBox Mono',
+                              fontSize: 13,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _GalleryHeading extends StatelessWidget {

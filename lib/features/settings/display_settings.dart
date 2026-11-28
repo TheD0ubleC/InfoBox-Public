@@ -39,6 +39,10 @@ class DisplaySettings extends StatelessWidget {
     CardStackOpening.page: '进入新页面',
     CardStackOpening.inline: '原地展开',
   };
+  static const stackScopes = {
+    CardStackScope.all: '全部堆叠',
+    CardStackScope.grouped: '按分组堆叠',
+  };
 
   Future<void> _choose<T>(
     BuildContext context,
@@ -117,17 +121,30 @@ class DisplaySettings extends StatelessWidget {
               : null,
         ),
         ActionRow(
-          '卡堆打开方式',
-          key: const ValueKey('card_stack_opening_setting'),
-          value: stackOpenings[display.stackOpening],
+          '堆叠范围',
+          key: const ValueKey('card_stack_scope_setting'),
+          value: stackScopes[display.stackScope],
           onTap: enabled
               ? () => _choose(
                   context,
-                  stackOpenings,
-                  (d, opening) => d.copy(stackOpening: opening),
+                  stackScopes,
+                  (d, scope) => d.copy(stackScope: scope),
                 )
               : null,
         ),
+        if (display.stackScope == CardStackScope.grouped)
+          ActionRow(
+            '卡堆打开方式',
+            key: const ValueKey('card_stack_opening_setting'),
+            value: stackOpenings[display.stackOpening],
+            onTap: enabled
+                ? () => _choose(
+                    context,
+                    stackOpenings,
+                    (d, opening) => d.copy(stackOpening: opening),
+                  )
+                : null,
+          ),
         ActionRow(
           '管理收纳包',
           key: const ValueKey('manage_card_packs'),
