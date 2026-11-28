@@ -1,0 +1,135 @@
+name: Build iOS (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios.yml'
+      - 'ios/**'
+      - 'lib/**'
+      - 'assets/**'
+      - 'test/**'
+      - 'pubspec.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: iOS release without signing
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      FLUTTER_VERSION: '3.47.8'
+      FLUTTER_COMMIT: '737ba8f885dc774b53b442759999a312c9461e4e'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Configure paths
+        run: |
+          echo "FLUTTER_ROOT=$RUNNER_TOOL_CACHE/flutter-infobox-3.47.8" >> "$GITHUB_ENV"
+          echo "PUB_CACHE=$RUNNER_TEMP/infobox-pub-cache" >> "$GITHUB_ENV"
+
+      - name: Restore Flutter and Pub cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ env.FLUTTER_ROOT }}
+            ${{ env.PUB_CACHE }}
+          key: infobox-ios-${{ runner.os }}-${{ runner.arch }}-3.47.8-${{ hashFiles('pubspec.lock') }}
+          restore-keys: infobox-ios-${{ runner.os }}-${{ runner.arch }}-3.47.8-
+
+      - name: Install pinned Flutter and inspect Xcode
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$FLUTTER_ROOT/bin/flutter" ]]; then
+            git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$FLUTTER_ROOT"
+          fi
+          test "$(git -C "$FLUTTER_ROOT" rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$FLUTTER_ROOT/bin" >> "$GITHUB_PATH"
+          "$FLUTTER_ROOT/bin/flutter" --no-version-check --version
+          "$FLUTTER_ROOT/bin/flutter" --no-version-check config --enable-ios --no-enable-android --no-enable-web --no-enable-macos-desktop
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Restore locked dependencies
+        run: flutter --no-version-check pub get --enforce-lockfile
+
+      - name: Check format and analysis
+        run: |
+          dart format --output=none --set-exit-if-changed lib test
+          flutter --no-version-check analyze --no-pub
+
+      - name: Test platform-independent core logic
+        run: flutter --no-version-check test --no-pub test/core_test.dart test/contacts_design_test.dart --reporter expanded
+
+      - name: Test encrypted background recovery and lock policies
+        run: flutter --no-version-check test --no-pub test/session_resume_test.dart --name 'background recovery|all lock policies|repeated app switches|switching again|editor checkpoint|host launch route' --reporter expanded
+
+      - name: Test card colors and field visibility
+        run: flutter --no-version-check test --no-pub test/card_styles_test.dart test/app_test.dart --name 'free card and text colors|card form creates' --reporter expanded
+
+      - name: Test manual ordering and built-in provider artwork
+        run: flutter --no-version-check test --no-pub test/entry_order_test.dart test/editor_features_test.dart --name 'all three categories reorder|all bundled email brands' --reporter expanded
+
+      - name: Test card scan and gallery
+        run: flutter --no-version-check test --no-pub test/card_scan_test.dart test/card_gallery_test.dart --reporter expanded
+
+      - name: Build unsigned iPhone release
+        run: |
+          set -euo pipefail
+          flutter --no-version-check build ios --release --no-codesign --no-pub 2>&1 | tee "$RUNNER_TEMP/infobox-ios-build.log"
+          test -f build/ios/iphoneos/Runner.app/Info.plist
+          test -f build/ios/iphoneos/Runner.app/Runner
+          xcrun lipo -archs build/ios/iphoneos/Runner.app/Runner | grep -w arm64
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/ios/unsigned/Payload dist/ios
+          ditto build/ios/iphoneos/Runner.app build/ios/unsigned/Payload/Runner.app
+          (cd build/ios/unsigned && /usr/bin/zip -q -r -y InfoBox-unsigned.ipa Payload)
+          cp build/ios/unsigned/InfoBox-unsigned.ipa dist/ios/
+          (cd dist/ios && shasum -a 256 InfoBox-unsigned.ipa > InfoBox-unsigned.ipa.sha256)
+          {
+            echo "InfoBox iOS unsigned release"
+            echo "Source revision: $GITHUB_SHA"
+            flutter --no-version-check --version
+            xcodebuild -version
+            echo "Unsigned: sign this IPA before installing on an iPhone."
+          } > dist/ios/BUILD-INFO.txt
+          cat >> "$GITHUB_STEP_SUMMARY" <<'SUMMARY'
+          ## InfoBox iOS build
+          Download **infobox-ios-unsigned** from this run's Artifacts section.
+          It includes the unsigned IPA, SHA-256 checksum, and build information.
+          Sign the IPA before installing on an iPhone. This build does not validate Face ID on hardware.
+          SUMMARY
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: infobox-ios-unsigned
+          path: dist/ios/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Upload Xcode build log
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: infobox-ios-build-log
+          path: ${{ runner.temp }}/infobox-ios-build.log
+          if-no-files-found: ignore
+          retention-days: 7
