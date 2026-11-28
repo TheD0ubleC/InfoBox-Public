@@ -83,8 +83,8 @@ jobs:
       - name: Test manual ordering and built-in provider artwork
         run: flutter --no-version-check test --no-pub test/entry_order_test.dart test/editor_features_test.dart --name 'all three categories reorder|all bundled email brands' --reporter expanded
 
-      - name: Test card scan and gallery
-        run: flutter --no-version-check test --no-pub test/card_scan_test.dart test/card_gallery_test.dart --reporter expanded
+      - name: Test card scan, gallery and presentation
+        run: flutter --no-version-check test --no-pub test/card_scan_test.dart test/card_gallery_test.dart test/card_presentation_test.dart --reporter expanded
 
       - name: Build unsigned iPhone release
         run: |

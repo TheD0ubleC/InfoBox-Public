@@ -4,6 +4,7 @@ import 'controller.dart';
 import 'route.dart';
 import '../core/models.dart';
 import '../features/cards/card_packs.dart';
+import '../features/cards/card_presentation.dart';
 import '../features/cards/gallery.dart';
 import '../features/entries/detail.dart';
 import '../features/entries/editor.dart';
@@ -26,6 +27,14 @@ InfoRoute<void>? resumeRoute(
       final id = args['id'] as String;
       if (!controller.vault!.active.any((e) => e.id == id)) return null;
       page = EntryDetail(controller: controller, id: id);
+    case 'card_presentation':
+      final id = args['id'] as String;
+      if (!controller.vault!.active.any(
+        (e) => e.id == id && e.kind == EntryKind.card,
+      )) {
+        return null;
+      }
+      page = CardPresentation(controller: controller, id: id);
     case 'editor':
       VaultEntry? entry;
       if (args['id'] != null) {

@@ -276,7 +276,11 @@ class VaultController extends ChangeNotifier {
     await commit(current.copy(entryOrder: order), updateReminders: false);
   }
 
-  Future<void> saveEntry(VaultEntry entry, {Uint8List? image}) async {
+  Future<void> saveEntry(
+    VaultEntry entry, {
+    Uint8List? image,
+    bool updateReminders = true,
+  }) async {
     final current = vault!;
     final assets = {...current.assets};
     if (image != null && entry.imageId != null) assets[entry.imageId!] = image;
@@ -285,6 +289,7 @@ class VaultController extends ChangeNotifier {
         entries: [...current.entries.where((e) => e.id != entry.id), entry],
         assets: assets,
       ),
+      updateReminders: updateReminders,
     );
   }
 

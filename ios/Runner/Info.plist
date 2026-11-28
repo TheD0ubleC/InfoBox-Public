@@ -16,6 +16,8 @@
 	<string>选择你提供的官方卡面或品牌 Logo。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>拍摄银行卡，在本机识别卡号和有效期。</string>
+	<key>NSMotionUsageDescription</key>
+	<string>在卡片展示中随设备倾斜调整卡面角度。</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

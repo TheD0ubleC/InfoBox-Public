@@ -12,6 +12,7 @@ import '../../core/card_design.dart';
 import '../../core/contacts/phone_number.dart';
 import '../../core/contacts/email_presets.dart';
 import '../cards/card_face.dart';
+import '../cards/card_presentation.dart';
 import 'editor.dart';
 import 'fields.dart';
 import 'country_flag.dart';
@@ -165,7 +166,30 @@ class _EntryDetailState extends State<EntryDetail>
                     ),
                   ),
                 ),
-                CardFace(entry: e, image: image),
+                CupertinoButton(
+                  key: const ValueKey('open_card_presentation'),
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
+                    if (visible.isNotEmpty) setState(visible.clear);
+                    timer?.cancel();
+                    Navigator.push(
+                      context,
+                      InfoRoute<void>(
+                        location: SessionLocation('card_presentation', {
+                          'id': e.id,
+                        }),
+                        builder: (_) => CardPresentation(
+                          controller: widget.controller,
+                          id: e.id,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Semantics(
+                    label: '展示卡片',
+                    child: CardFace(entry: e, image: image),
+                  ),
+                ),
                 const SizedBox(height: 24),
               ] else ...[
                 Center(

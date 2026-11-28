@@ -136,6 +136,8 @@ class CardElement {
   }
 }
 
+enum CardFinish { original, gloss, matte, metal }
+
 class CardDesign {
   const CardDesign({
     this.elements = defaults,
@@ -147,6 +149,7 @@ class CardDesign {
     this.italic = false,
     this.logoStyle = CardLogoStyle.transparent,
     this.logoSize = 32,
+    this.finish = CardFinish.original,
   });
   static const defaults = [
     CardElement(CardField.bank, width: .68),
@@ -167,6 +170,7 @@ class CardDesign {
   final bool italic;
   final CardLogoStyle logoStyle;
   final double logoSize;
+  final CardFinish finish;
   int weightFor(CardElement element) =>
       element.weight ?? weight ?? element.resolvedWeight;
   bool italicFor(CardElement element) => element.italic ?? italic;
@@ -185,6 +189,7 @@ class CardDesign {
     bool? italic,
     CardLogoStyle? logoStyle,
     double? logoSize,
+    CardFinish? finish,
   }) => CardDesign(
     elements: elements ?? this.elements,
     background: background ?? this.background,
@@ -195,6 +200,7 @@ class CardDesign {
     italic: italic ?? this.italic,
     logoStyle: logoStyle ?? this.logoStyle,
     logoSize: logoSize ?? this.logoSize,
+    finish: finish ?? this.finish,
   );
   String encode() => jsonEncode({
     'version': 1,
@@ -207,6 +213,7 @@ class CardDesign {
     'italic': italic,
     'logoStyle': logoStyle.name,
     'logoSize': logoSize,
+    if (finish != CardFinish.original) 'finish': finish.name,
   });
   factory CardDesign.decode(String value) {
     if (value.isEmpty) return const CardDesign();
@@ -247,6 +254,11 @@ class CardDesign {
       italic: j['italic'] as bool? ?? false,
       logoStyle: logoStyle.single,
       logoSize: logoSize,
+      finish:
+          CardFinish.values
+              .where((value) => value.name == j['finish'])
+              .firstOrNull ??
+          CardFinish.original,
     );
   }
   factory CardDesign.preset(int index) {

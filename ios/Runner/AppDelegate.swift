@@ -22,8 +22,11 @@ import UniformTypeIdentifiers
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
+    let motion = FlutterEventChannel(name: "dev.infobox/card-motion", binaryMessenger: registrar.messenger())
+    motion.setStreamHandler(cardMotion)
   }
 
+  private let cardMotion = CardMotionStream()
   private var clipboardChange: Int?
   private var imagePicker: MemoryImagePicker?
   private var cardScanner: CardTextScanner?

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:infobox/core/models.dart';
+import 'package:infobox/core/card_design.dart';
 import 'package:infobox/core/display_preferences.dart';
 import 'package:infobox/core/security/crypto.dart';
 import 'package:infobox/core/storage/vault_store.dart';
@@ -331,6 +332,7 @@ void main() {
     setUpAll(() async {
       final card = VaultEntry.create(EntryKind.card, {
         'name': 'Fictional',
+        'cardDesign': const CardDesign(finish: CardFinish.metal).encode(),
       }).edit(imageId: uuid.v4(), cropX: 0.4, cropY: -0.25, zoom: 1.8);
       final phone = VaultEntry.create(EntryKind.phone, {
         'name': 'Fictional',

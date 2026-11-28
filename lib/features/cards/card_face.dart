@@ -1,10 +1,10 @@
-import 'dart:typed_data';
-
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 import '../../core/card_design.dart';
 import '../../core/card_network.dart';
+import 'card_surface.dart';
 import 'network_logo.dart';
 
 class CroppedImage extends StatelessWidget {
@@ -45,6 +45,7 @@ class CardFace extends StatelessWidget {
     this.selected,
     this.onSelect,
     this.onMove,
+    this.tilt,
     super.key,
   });
   final VaultEntry entry;
@@ -53,6 +54,8 @@ class CardFace extends StatelessWidget {
   final CardField? selected;
   final ValueChanged<CardField>? onSelect;
   final void Function(CardField, double, double)? onMove;
+  final ValueListenable<Offset>? tilt;
+  static const aspectRatio = 85.6 / 53.98;
   @override
   Widget build(BuildContext context) {
     final d = design ?? CardDesign.decode(entry.value('cardDesign'));
@@ -63,7 +66,7 @@ class CardFace extends StatelessWidget {
     return Semantics(
       label: entry.title,
       child: AspectRatio(
-        aspectRatio: 85.6 / 53.98,
+        aspectRatio: aspectRatio,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: LayoutBuilder(
@@ -81,6 +84,14 @@ class CardFace extends StatelessWidget {
                       x: entry.cropX,
                       y: entry.cropY,
                       zoom: entry.zoom,
+                    ),
+                  if (d.finish != CardFinish.original)
+                    IgnorePointer(
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: CardSurface(d.finish, tilt),
+                        ),
+                      ),
                     ),
                   for (final e in d.elements.where((e) => e.visible))
                     Builder(
