@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
@@ -6,120 +5,120 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/card_design.dart';
 
-class CardSurface extends CustomPainter {
-  CardSurface(this.finish, this.tilt) : super(repaint: tilt);
-
+class CardSurface extends StatefulWidget {
+  const CardSurface(this.finish, this.tilt, {super.key});
   final CardFinish finish;
   final ValueListenable<Offset>? tilt;
-  Size? _grainSize;
-  late Float32List _grainLight, _grainDark;
+  static ui.FragmentProgram? _loaded;
+  static final program = ui.FragmentProgram.fromAsset(
+    'assets/shaders/card_finish.frag',
+  ).then((program) => _loaded = program);
+
+  @override
+  State<CardSurface> createState() => _CardSurfaceState();
+}
+
+class _CardSurfaceState extends State<CardSurface> {
+  ui.FragmentShader? _shader;
+
+  @override
+  void initState() {
+    super.initState();
+    final ready = CardSurface._loaded;
+    if (ready != null) {
+      _shader = ready.fragmentShader();
+      return;
+    }
+    CardSurface.program.then(
+      (program) {
+        if (mounted) setState(() => _shader = program.fragmentShader());
+      },
+      onError: (Object _) {
+        // The canvas finish also works on renderers without runtime shaders.
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _shader?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: _FinishPainter(widget.finish, widget.tilt, _shader));
+}
+
+class _FinishPainter extends CustomPainter {
+  _FinishPainter(this.finish, this.tilt, this.shader) : super(repaint: tilt);
+  final CardFinish finish;
+  final ValueListenable<Offset>? tilt;
+  final ui.FragmentShader? shader;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bounds = Offset.zero & size;
+    if (finish == CardFinish.original || size.isEmpty) return;
     final angle = tilt?.value ?? Offset.zero;
+    final bounds = Offset.zero & size;
     final paint = Paint();
-    switch (finish) {
-      case CardFinish.original:
-        return;
-      case CardFinish.gloss:
-        final center = (.30 - angle.dx * .24 - angle.dy * .14).clamp(.09, .76);
-        paint.shader = ui.Gradient.linear(
-          Offset.zero,
-          Offset(size.width * .78, size.height),
-          const [
-            Color(0x00ffffff),
-            Color(0x07ffffff),
-            Color(0x45ffffff),
-            Color(0x0affffff),
-            Color(0x00000000),
-            Color(0x32000000),
-          ],
-          [0, center - .08, center + .07, center + .10, center + .13, 1],
-        );
-        canvas.drawRect(bounds, paint);
-      case CardFinish.matte:
-        paint.shader = ui.Gradient.radial(
-          Offset(
-            size.width * (.34 - angle.dx * .15),
-            size.height * (.12 - angle.dy * .13),
-          ),
-          size.width * .86,
-          const [Color(0x29ffffff), Color(0x07ffffff), Color(0x21000000)],
-          const [0, .56, 1],
-        );
-        canvas.drawRect(bounds, paint);
-        if (_grainSize != size) {
-          _grainSize = size;
-          _grainLight = _grain(size, 14);
-          _grainDark = _grain(size, 39);
-        }
-        canvas.drawRawPoints(ui.PointMode.points, _grainLight, _light);
-        canvas.drawRawPoints(ui.PointMode.points, _grainDark, _dark);
-      case CardFinish.metal:
-        final center = .43 - angle.dx * .20 - angle.dy * .12;
-        paint.shader = ui.Gradient.linear(
-          Offset(size.width * .18, 0),
-          Offset(size.width * .78, size.height),
-          const [
-            Color(0x2f000000),
-            Color(0x00ffffff),
-            Color(0x57ffffff),
-            Color(0x11ffffff),
-            Color(0x38000000),
-            Color(0x1fffffff),
-          ],
-          [0, center - .09, center, center + .14, center + .26, 1],
-        );
-        canvas.drawRect(bounds, paint);
-        paint
-          ..shader = null
-          ..strokeWidth = .55;
-        final grain = math.Random(41);
-        for (var y = .7; y < size.height; y += 1.2 + grain.nextDouble() * 1.8) {
-          final start = grain.nextDouble() * size.width * .3;
-          final end = size.width - grain.nextDouble() * size.width * .3;
-          paint.color = grain.nextBool()
-              ? const Color(0x1cffffff)
-              : const Color(0x1a000000);
-          canvas.drawLine(Offset(start, y), Offset(end, y), paint);
-        }
+    final effect = shader;
+    if (effect != null) {
+      effect
+        ..setFloat(0, size.width)
+        ..setFloat(1, size.height)
+        ..setFloat(2, angle.dx)
+        ..setFloat(3, angle.dy)
+        ..setFloat(4, finish.index.toDouble());
+      paint.shader = effect;
+    } else {
+      final center = .45 - angle.dx * .18 - angle.dy * .15;
+      paint.shader = ui.Gradient.linear(
+        Offset(size.width * .12, 0),
+        Offset(size.width * .85, size.height),
+        [
+          const Color(0x13000000),
+          switch (finish) {
+            CardFinish.gloss => const Color(0x39ffffff),
+            CardFinish.metal => const Color(0x52ffffff),
+            _ => const Color(0x20ffffff),
+          },
+          const Color(0x17000000),
+        ],
+        [0, center, 1],
+      );
     }
+    canvas.drawRect(bounds, paint);
+    final rim = ui.Gradient.linear(
+      Offset(
+        size.width * (.15 - angle.dx * .4),
+        size.height * (-.2 - angle.dy * .3),
+      ),
+      Offset(size.width * .75, size.height),
+      const [
+        Color(0x77ffffff),
+        Color(0x0effffff),
+        Color(0x26000000),
+        Color(0x42ffffff),
+      ],
+      const [0, .37, .74, 1],
+    );
     paint
-      ..shader = null
+      ..shader = rim
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = switch (finish) {
-        CardFinish.gloss => const Color(0x47ffffff),
-        CardFinish.matte => const Color(0x20ffffff),
-        _ => const Color(0x50ffffff),
-      };
+      ..strokeWidth = .85;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(bounds.deflate(.5), const Radius.circular(17.5)),
+      RRect.fromRectAndRadius(
+        bounds.deflate(.43),
+        const Radius.circular(17.57),
+      ),
       paint,
     );
   }
 
-  // Generate a stable grain once per size, with no allocation on sensor frames.
-  static Float32List _grain(Size size, int seed) {
-    final random = math.Random(seed);
-    final count = math.min(22000, (size.width * size.height / 20).round());
-    final points = Float32List(2 * count);
-    for (var i = 0; i < points.length; i += 2) {
-      points[i] = random.nextDouble() * size.width;
-      points[i + 1] = random.nextDouble() * size.height;
-    }
-    return points;
-  }
-
-  static final _light = Paint()
-    ..color = const Color(0x29ffffff)
-    ..strokeWidth = .7;
-  static final _dark = Paint()
-    ..color = const Color(0x20000000)
-    ..strokeWidth = .65;
-
   @override
-  bool shouldRepaint(CardSurface oldDelegate) =>
-      finish != oldDelegate.finish || tilt != oldDelegate.tilt;
+  bool shouldRepaint(_FinishPainter oldDelegate) =>
+      finish != oldDelegate.finish ||
+      tilt != oldDelegate.tilt ||
+      shader != oldDelegate.shader;
 }

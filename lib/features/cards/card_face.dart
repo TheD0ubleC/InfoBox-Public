@@ -85,14 +85,6 @@ class CardFace extends StatelessWidget {
                       y: entry.cropY,
                       zoom: entry.zoom,
                     ),
-                  if (d.finish != CardFinish.original)
-                    IgnorePointer(
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: CardSurface(d.finish, tilt),
-                        ),
-                      ),
-                    ),
                   for (final e in d.elements.where((e) => e.visible))
                     Builder(
                       builder: (context) {
@@ -199,6 +191,12 @@ class CardFace extends StatelessWidget {
                           ),
                         );
                       },
+                    ),
+                  if (d.finish != CardFinish.original)
+                    IgnorePointer(
+                      child: RepaintBoundary(
+                        child: CardSurface(d.finish, tilt),
+                      ),
                     ),
                 ],
               );

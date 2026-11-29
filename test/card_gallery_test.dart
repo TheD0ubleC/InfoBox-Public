@@ -5,11 +5,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:infobox/core/card_design.dart';
 import 'package:infobox/core/display_preferences.dart';
 import 'package:infobox/core/models.dart';
+import 'package:infobox/features/cards/card_face.dart';
 import 'package:infobox/features/cards/card_packs.dart';
 import 'package:infobox/features/cards/gallery.dart';
+import 'package:infobox/features/cards/wallet_deck.dart';
 import 'package:infobox/features/entries/detail.dart';
 import 'package:infobox/main.dart';
 
@@ -101,8 +104,8 @@ void main() {
                       as RenderRepaintBoundary)
                   .toImage();
           final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          await Directory('build/review/v13').create(recursive: true);
-          await File('build/review/v13/$filename.png')
+          await Directory('build/review/wallet').create(recursive: true);
+          await File('build/review/wallet/$filename.png')
               .writeAsBytes(png!.buffer.asUint8List());
           image.dispose();
         });
@@ -113,9 +116,35 @@ void main() {
       expect(c.vault!.display.cardStack, CardStackStyle.wallet);
       expect(card(a), findsOneWidget);
       final cards = c.vault!.orderedEntries(kind: EntryKind.card);
-      expect(t.getSize(card(cards.first)).height, lessThan(70));
-      expect(t.getSize(card(cards.last)).height, greaterThan(200));
+      Finder face(VaultEntry entry) =>
+          find.descendant(of: card(entry), matching: find.byType(CardFace));
+      final firstFace = t.element(face(cards.first));
+      final secondTop = t.getTopLeft(card(cards[1])).dy;
+      final firstRect = t.getRect(card(cards.first));
+      expect(
+        firstRect.width / firstRect.height,
+        closeTo(CardFace.aspectRatio, .01),
+      );
+      expect(firstRect.bottom, greaterThan(secondTop));
+      expect(find.text(cards.first.title), findsNothing);
+      expect(find.text(cards.first.value('bank')), findsWidgets);
       await picture('all-stack');
+      await t.tapAt(firstRect.topLeft + const Offset(35, 20));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 140));
+      final midTop = t.getTopLeft(card(cards[1])).dy;
+      expect(midTop, greaterThan(secondTop));
+      expect(t.getTopLeft(card(cards.first)).dy, lessThan(firstRect.top));
+      expect(t.element(face(cards.first)), same(firstFace));
+      await picture('all-opening');
+      await t.pumpAndSettle();
+      expect(t.getTopLeft(card(cards[1])).dy, greaterThan(midTop));
+      expect(
+        t.getTopLeft(card(cards[1])).dy,
+        greaterThan(t.getBottomLeft(card(cards.first)).dy),
+      );
+      expect(find.byType(EntryDetail), findsNothing);
+      await picture('all-open');
       await t.tap(card(cards.first));
       await t.pumpAndSettle();
       expect(
@@ -124,6 +153,9 @@ void main() {
       );
       expect(find.byType(CardGroupPage), findsNothing);
       await pop();
+      await t.tap(find.bySemanticsLabel('收起卡片'));
+      await t.pumpAndSettle();
+      expect(t.getTopLeft(card(cards[1])).dy, closeTo(secondTop, .1));
       await settings();
       await choose('card_stack_scope_setting', '按分组堆叠');
       await choose('card_stack_setting', '钱包');
@@ -134,24 +166,26 @@ void main() {
       expect(issuerStack, findsOneWidget);
       expect(find.text('示例机构'), findsWidgets);
       expect(find.text(a.title), findsNothing);
-      expect(card(a), findsNothing);
+      final members = cards
+          .where((item) => item.id == a.id || item.id == b.id)
+          .toList();
+      final faceBefore = t.element(face(members.last));
+      final closedY = t.getTopLeft(card(members.last)).dy;
       await t.tap(issuerStack);
       await t.pump();
       await t.pump(const Duration(milliseconds: 140));
-      final itemTransition = find
-          .ancestor(of: card(a), matching: find.byType(SizeTransition))
-          .first;
-      final midHeight = t.getSize(itemTransition).height;
-      expect(midHeight, greaterThan(0));
+      final midY = t.getTopLeft(card(members.last)).dy;
+      expect(midY, greaterThan(closedY));
       await t.pumpAndSettle();
       expect(find.byType(CardGroupPage), findsNothing);
       expect(card(a), findsOneWidget);
       expect(card(b), findsOneWidget);
-      expect(t.getSize(itemTransition).height, greaterThan(midHeight));
+      expect(t.getTopLeft(card(members.last)).dy, greaterThan(midY));
+      expect(t.element(face(members.last)), same(faceBefore));
       await picture('issuer-inline');
       await t.tap(issuerStack);
       await t.pumpAndSettle();
-      expect(card(a), findsNothing);
+      expect(t.getTopLeft(card(members.last)).dy, closeTo(closedY, .1));
       await settings();
       await choose('card_grouping_setting', '按卡类型');
       await choose('card_stack_opening_setting', '进入新页面');
@@ -162,7 +196,7 @@ void main() {
       await choose('card_grouping_setting', '按卡组织');
       await pop();
       expect(stack('network:visa'), findsOneWidget);
-      expect(card(a), findsNothing);
+      expect(card(a), findsOneWidget);
       await picture('network-stacks');
       await t.tap(stack('network:visa'));
       await t.pumpAndSettle();
@@ -238,6 +272,125 @@ void main() {
       expect(
         c.vault!.active.map((entry) => entry.id),
         unorderedEquals([a.id, b.id, d.id]),
+      );
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'art stays attached through retargeting, scrolling and reduced motion',
+    (t) async {
+      t.view.physicalSize = const Size(430, 640);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      // Coloured corner markers make this a disposable image fixture, not a card design.
+      final art = img.Image(width: 160, height: 101);
+      img.fill(art, color: img.ColorRgb8(24, 50, 70));
+      img.fillRect(
+        art,
+        x1: 0,
+        y1: 0,
+        x2: 30,
+        y2: 26,
+        color: img.ColorRgb8(220, 140, 90),
+      );
+      img.fillRect(
+        art,
+        x1: 130,
+        y1: 76,
+        x2: 159,
+        y2: 100,
+        color: img.ColorRgb8(120, 205, 165),
+      );
+      final bytes = img.encodePng(art);
+      final design = CardDesign(
+        elements: [for (final e in CardDesign.defaults) e.copy(visible: false)],
+      ).encode();
+      final cards = List.generate(
+        120,
+        (i) => VaultEntry.create(EntryKind.card, {
+          'name': '样本 $i',
+          'bank': '虚构机构',
+          'cardDesign': design,
+        }).edit(imageId: 'art'),
+      );
+      final vault = Vault(entries: cards, assets: {'art': bytes});
+      String? selected;
+      bool reduced = false;
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      late StateSetter update;
+      await t.pumpWidget(
+        CupertinoApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(disableAnimations: reduced),
+                child: CustomScrollView(
+                  controller: scroll,
+                  slivers: [
+                    WalletDeck(
+                      cards: cards,
+                      vault: vault,
+                      selectedId: selected,
+                      onCollapse: (_) => update(() => selected = null),
+                      onCardTap: (card) => update(() => selected = card.id),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      Finder tile(int i) => find.byKey(ValueKey('card_entry_${cards[i].id}'));
+      Finder artwork(int i) =>
+          find.descendant(of: tile(i), matching: find.byType(CroppedImage));
+      Future<void> tapEdge(int i) =>
+          t.tapAt(t.getTopLeft(tile(i)) + const Offset(32, 19));
+      expect(find.byType(CardFace).evaluate().length, lessThan(25));
+      expect(find.byType(Text), findsNothing);
+      final imageElement = t.element(artwork(1));
+      final imageRect = t.getRect(artwork(1));
+      expect(
+        imageRect.height,
+        closeTo(imageRect.width / CardFace.aspectRatio, .01),
+      );
+      await tapEdge(1);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 95));
+      final before = t.getTopLeft(tile(2));
+      await tapEdge(2);
+      await t.pump();
+      expect(t.getTopLeft(tile(2)), before);
+      await t.pumpAndSettle();
+      expect(t.element(artwork(1)), same(imageElement));
+      expect(t.getRect(artwork(1)).size, imageRect.size);
+      expect(t.getBottomLeft(tile(2)).dy, lessThan(t.getTopLeft(tile(3)).dy));
+      expect(find.byType(Text), findsNothing);
+      scroll.jumpTo(4400);
+      await t.pumpAndSettle();
+      expect(tile(1), findsNothing);
+      expect(find.byType(CardFace).evaluate().length, lessThan(28));
+      update(() => reduced = true);
+      await t.pump();
+      final nearBottom = List.generate(cards.length, (i) => i).lastWhere(
+        (i) => tile(i).evaluate().isNotEmpty && t.getTopLeft(tile(i)).dy < 612,
+      );
+      await tapEdge(nearBottom);
+      await t.pump();
+      await t.pump();
+      expect(selected, cards[nearBottom].id);
+      expect(t.getTopLeft(tile(nearBottom)).dy, greaterThanOrEqualTo(0));
+      expect(t.getBottomLeft(tile(nearBottom)).dy, lessThanOrEqualTo(597));
+      expect(
+        t.getTopLeft(tile(nearBottom + 1)).dy -
+            t.getBottomLeft(tile(nearBottom)).dy,
+        closeTo(44, .1),
       );
       expect(t.takeException(), isNull);
     },
